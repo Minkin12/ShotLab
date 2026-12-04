@@ -2,3 +2,4 @@ ultralytics>=8.4.80
 psycopg[binary]>=3.2
 numpy
 opencv-python-headless
+scipy

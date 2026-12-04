@@ -246,6 +246,81 @@ def locate_session(shots: list[Shot], frames: list[FrameData], fps: float, size:
 
 
 # --------------------------------------------------------------------------- #
+# Snapping a calibration to the painted lines
+# --------------------------------------------------------------------------- #
+def line_samples(spec: CourtSpec, per_segment: int = 25) -> np.ndarray:
+    """Points along the painted lines: baseline, lane, free-throw circle, three-point line."""
+    lines = court_lines(spec)
+    return np.vstack([np.vstack([np.linspace(a, b, per_segment) for a, b in zip(ln[:-1], ln[1:])])
+                      for ln in lines[:4]])
+
+
+def white_lines(frame: np.ndarray) -> np.ndarray:
+    """Mask of bright, unsaturated pixels: painted court lines."""
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    return ((hsv[:, :, 2] > 175) & (hsv[:, :, 1] < 50)).astype(np.uint8)
+
+
+def snap_to_lines(frame: np.ndarray, cal: Calibration) -> tuple[Calibration, float, float]:
+    """Nudge the 4 clicked points so the court's lines land on the painted ones.
+
+    Clicks are a few pixels off, and at the far corners that error is magnified across the
+    court. This fits the projected baseline, free-throw circle and three-point line to the
+    white lines in the frame, starting from the clicks. Only lines near where the clicks put
+    them count, no corner may move more than 2% of the frame width, and the result is kept only
+    if it fits clearly better. Returns (calibration, mean px off before, after).
+    """
+    from scipy.optimize import minimize
+
+    h, w = frame.shape[:2]
+    cap = w / 100  # pixels: an error this big counts the same as a missing line
+    samples = np.c_[line_samples(cal.spec), np.ones(len(line_samples(cal.spec)))]
+    dst = paint_corners(cal.spec).astype(np.float32)
+    white = white_lines(frame)
+    # only white near where the clicked calibration puts the lines (not other courts' lines)
+    band = np.zeros_like(white)
+    for p in samples @ cal.H_inv.T:
+        if p[2] > 0 and 0 <= p[0] / p[2] < w and 0 <= p[1] / p[2] < h:
+            cv2.circle(band, (int(p[0] / p[2]), int(p[1] / p[2])), int(3 * cap), 1, -1)
+    dist = np.minimum(cv2.distanceTransform(1 - white * band, cv2.DIST_L2, 3), cap)
+
+    def cost(flat: np.ndarray) -> float:
+        try:
+            hi = np.linalg.inv(cv2.getPerspectiveTransform(flat.reshape(4, 2).astype(np.float32), dst))
+        except (cv2.error, np.linalg.LinAlgError):
+            return cap
+        if np.median(samples[:: 10] @ hi.T[:, 2]) < 0:
+            hi = -hi
+        p = samples @ hi.T
+        ok = p[:, 2] > 0
+        u, v = p[ok, 0] / p[ok, 2], p[ok, 1] / p[ok, 2]
+        inside = (u >= 0) & (u < w - 1) & (v >= 0) & (v < h - 1)
+        if inside.sum() < 100:
+            return cap
+        return float(dist[v[inside].astype(int), u[inside].astype(int)].mean())
+
+    start = np.array(cal.points, dtype=float)
+    click_px = w / 400  # how far off a careful click typically is (about 5 px at 1920)
+
+    def objective(flat: np.ndarray) -> float:
+        # fit the lines, but stay near the clicks: they pin down what the lines alone can't
+        shift = ((flat.reshape(4, 2) - start) ** 2).sum(axis=1).mean() / click_px**2
+        return cost(flat) + 0.1 * shift
+
+    before = cost(start.ravel())
+    if white[band > 0].sum() < 200:  # no painted lines to snap to (dark lines, bad frame)
+        return cal, before, before
+    res = minimize(objective, start.ravel(), method="Powell", options={"xtol": 0.2, "maxfev": 4000})
+    after = cost(res.x)
+    moved = np.linalg.norm(res.x.reshape(4, 2) - start, axis=1).max()
+    if after > 0.8 * before or moved > 0.02 * w:
+        return cal, before, before
+    snapped = Calibration(cal.name, cal.court, cal.image_size, [tuple(map(float, p)) for p in res.x.reshape(4, 2)],
+                          cal.rim)
+    return snapped, before, after
+
+
+# --------------------------------------------------------------------------- #
 # Drawing: court lines (in court coordinates), check image, chart
 # --------------------------------------------------------------------------- #
 def court_lines(spec: CourtSpec, n_arc: int = 60) -> list[np.ndarray]:

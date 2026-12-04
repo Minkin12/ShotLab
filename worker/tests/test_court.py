@@ -155,3 +155,41 @@ def test_check_image_draws_lines_whatever_the_homography_sign(pts):
         assert cal.to_image(cx, cy) == pytest.approx((x, y), abs=1e-3)
     over = court.draw_court_overlay(np.zeros((1080, 1920, 3), np.uint8), cal)
     assert (np.abs(over.astype(int) - (0, 255, 255)).sum(axis=2) < 60).sum() > 500
+
+
+def _court_frame(cal, size=(1920, 1080)):
+    """A blue court with white lines where `cal` says they are."""
+    img = np.full((size[1], size[0], 3), (140, 80, 40), np.uint8)
+    for line in court.court_lines(cal.spec):
+        if len(line) > 1:
+            dense = np.vstack([np.linspace(a, b, 40) for a, b in zip(line[:-1], line[1:])])
+            pts = np.array([cal.to_image(x, y) for x, y in dense], np.int32)
+            cv2.polylines(img, [pts], False, (245, 245, 245), 5, cv2.LINE_AA)
+    return img
+
+
+TRUE_PTS = [(1500.0, 420.0), (1700.0, 560.0), (700.0, 600.0), (820.0, 470.0)]
+
+
+def test_snap_fixes_sloppy_clicks():
+    true = court.Calibration("t", "hs", (1920, 1080), TRUE_PTS)
+    frame = _court_frame(true)
+    floor = [(400, 900), (1200, 800), (1000, 500), (1300, 650), (600, 700)]
+    err = lambda c: np.mean([math.dist(c.to_court(*p), true.to_court(*p)) for p in floor])  # noqa: E731
+    clicked_err, snapped_err = [], []
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        clicked = court.Calibration("t", "hs", (1920, 1080), [(x + rng.uniform(-9, 9), y + rng.uniform(-6, 6))
+                                                             for x, y in TRUE_PTS])
+        snapped, before, after = court.snap_to_lines(frame, clicked)
+        assert after < 0.5 * before  # lines sit on the painted ones
+        clicked_err.append(err(clicked))
+        snapped_err.append(err(snapped))
+    assert np.mean(snapped_err) < 0.7 * np.mean(clicked_err)  # positions on the floor got more accurate
+
+
+def test_snap_keeps_clicks_without_lines():
+    cal = court.Calibration("t", "hs", (1920, 1080), TRUE_PTS)
+    blank = np.full((1080, 1920, 3), (140, 80, 40), np.uint8)
+    snapped, before, after = court.snap_to_lines(blank, cal)
+    assert snapped is cal and before == after

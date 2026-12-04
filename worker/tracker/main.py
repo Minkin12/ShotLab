@@ -177,6 +177,7 @@ def main(argv: list[str] | None = None) -> None:
     co.add_argument("--points", help='the 4 paint corners from the page: "x,y x,y x,y x,y"')
     co.add_argument("--court", default="nba", choices=["nba", "ncaa", "hs", "fiba"])
     co.add_argument("--rim", help="rim box x1,y1,x2,y2 (default: detect it)")
+    co.add_argument("--no-snap", action="store_true", help="use the clicked points exactly")
     ch = sub.add_parser("chart", help="shot chart PNG(s) in charts/ from the database")
     ch.add_argument("sessions", nargs="*", help="video names (default: all sessions)")
     ch.add_argument("--all", action="store_true")

@@ -85,6 +85,11 @@ def cmd_court(args, cfg: Config) -> None:
     rim = Box(*[float(v) for v in args.rim.split(",")]) if args.rim else detect_rim(video, cfg)
     cal = court.Calibration(name, args.court, (frame.shape[1], frame.shape[0]), parse_points(args.points),
                             (rim.x1, rim.y1, rim.x2, rim.y2) if rim else None)
+    if not args.no_snap:
+        cal, before, after = court.snap_to_lines(frame, cal)
+        print(f"Lines off the painted ones: {before:.1f} px on average from your clicks"
+              + (f", {after:.1f} px after snapping to the lines" if after < before else
+                 " (kept as clicked: snapping didn't clearly improve it)"))
     path = cal.save(cfg.courts)
     check = cfg.courts / f"{name}_check.jpg"
     cv2.imwrite(str(check), court.draw_court_overlay(frame, cal, rim))

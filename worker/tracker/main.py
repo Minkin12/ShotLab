@@ -48,7 +48,9 @@ def process_file(
     shots = analyze_frames(frames, info.fps, cfg)
     from .court import locate_session
 
-    cal = locate_session(shots, frames, info.fps, (info.width, info.height), cfg.courts, cfg.court)
+    debug_dir = cfg.debug if cfg.video_root.exists() else path.parent / "debug"
+    cal = locate_session(shots, frames, info.fps, (info.width, info.height), cfg.courts, cfg.court,
+                         video=path, check_image=debug_dir / f"{path.stem}_court.jpg")
     if classifier is not None:
         from .classify import apply_classifier
 

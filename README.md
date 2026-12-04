@@ -222,8 +222,14 @@ It needs a one-time **court calibration per camera spot**:
 3. Run that command. It saves `courts/home_court.json` and `courts/home_court_check.jpg`:
    the court lines drawn back onto the frame. If they sit on the real lines, you're set.
 
-Every new session is matched to a calibration automatically by where the rim is in the
-picture, so a second camera spot just needs its own calibration (`COURT=<name>` forces one).
+The camera doesn't have to be in exactly the same place each time. Every session is
+**re-aligned automatically**: ShotLab takes the nearest calibration (by where the rim is in the
+picture), fits how the view changed - shift, rotation, zoom - against the painted lines in that
+session's video, and saves a check image to `debug/<video>_court.jpg`. In tests with the phone
+turned or tilted by up to 3 degrees, positions stayed within about 6 cm. If it can't verify the
+fit (lines hidden, much darker light, a very different angle), that session gets no locations
+rather than wrong ones, and the log says why. A genuinely different spot - say the other side of
+the court - needs its own calibration; `COURT=<name>` forces one. Same lens (1x), no zoom.
 After that, each processed session gets a chart in `charts/<video>.png`, `charts/all.png` is
 updated, the debug video marks your feet and zone, and Grafana gets **3PT %**, **2PT %**,
 **Make % by distance** and **By zone**. Those panels use your reviewed make/miss where a

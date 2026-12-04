@@ -141,3 +141,17 @@ def test_court_command(tmp_path, monkeypatch, capsys):
     assert saved["court"] == "nba" and saved["image_size"] == [1280, 720] and saved["rim"][0] == 970
     assert (tmp_path / "courts" / "spot_check.jpg").exists()
     assert "rim widths" in capsys.readouterr().out
+
+
+# corner layout where the raw homography comes out with a negative sign (every line used to vanish)
+NEG_PTS = [(572.7, 974.7), (1391.9, 919.5), (1042.7, 725.5), (636.2, 528.0)]
+
+
+@pytest.mark.parametrize("pts", [IMG_PTS, NEG_PTS])
+def test_check_image_draws_lines_whatever_the_homography_sign(pts):
+    cal = court.Calibration("t", "nba", (1920, 1080), pts)
+    assert cal.to_image(0.0, 0.0) is not None
+    for (x, y), (cx, cy) in zip(pts, court.paint_corners(NBA)):
+        assert cal.to_image(cx, cy) == pytest.approx((x, y), abs=1e-3)
+    over = court.draw_court_overlay(np.zeros((1080, 1920, 3), np.uint8), cal)
+    assert (np.abs(over.astype(int) - (0, 255, 255)).sum(axis=2) < 60).sum() > 500

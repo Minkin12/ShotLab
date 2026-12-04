@@ -89,6 +89,11 @@ class Calibration:
         src = np.array(self.points, dtype=np.float64)
         self.H = cv2.getPerspectiveTransform(src.astype(np.float32), paint_corners(self.spec).astype(np.float32))
         self.H_inv = np.linalg.inv(self.H)
+        # A homography is only defined up to scale, sign included. Make the homogeneous w
+        # positive on the court (the clicked corners), so w <= 0 really means behind the camera.
+        w = [(self.H_inv @ np.array([x, y, 1.0]))[2] for x, y in paint_corners(self.spec)]
+        if np.median(w) < 0:
+            self.H_inv = -self.H_inv
 
     @property
     def spec(self) -> CourtSpec:
@@ -267,12 +272,23 @@ def draw_court_overlay(img: np.ndarray, cal: Calibration, rim: Box | None = None
     """The calibration check: court lines projected onto the frame (should sit on the real ones)."""
     out = img.copy()
     for line in court_lines(cal.spec):
-        pts = [cal.to_image(x, y) for x, y in line]
-        pts = [p for p in pts if p is not None]
-        if len(pts) == 1:
-            cv2.circle(out, tuple(int(v) for v in pts[0]), 8, (0, 255, 255), 2)  # floor under the basket
-        elif len(pts) > 1:
-            cv2.polylines(out, [np.array(pts, np.int32)], False, (0, 255, 255), 2, cv2.LINE_AA)
+        if len(line) == 1:  # the floor point under the basket
+            p = cal.to_image(*line[0])
+            if p is not None:
+                cv2.circle(out, (int(p[0]), int(p[1])), 8, (0, 255, 255), 2)
+            continue
+        dense = np.vstack([np.linspace(a, b, 20) for a, b in zip(line[:-1], line[1:])])  # smooth curves
+        run: list[tuple[float, float]] = []
+        for x, y in dense:  # break the line where it goes behind the camera
+            p = cal.to_image(x, y)
+            if p is not None and abs(p[0]) < 1e5 and abs(p[1]) < 1e5:
+                run.append(p)
+                continue
+            if len(run) > 1:
+                cv2.polylines(out, [np.array(run, np.int32)], False, (0, 255, 255), 2, cv2.LINE_AA)
+            run = []
+        if len(run) > 1:
+            cv2.polylines(out, [np.array(run, np.int32)], False, (0, 255, 255), 2, cv2.LINE_AA)
     for i, (x, y) in enumerate(cal.points, 1):
         cv2.circle(out, (int(x), int(y)), 6, (255, 0, 255), -1)
         cv2.putText(out, str(i), (int(x) + 8, int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 0, 255), 2)

@@ -5,6 +5,9 @@
   python -m tracker.main score results.json truth.txt   # accuracy vs your own make/miss list
   python -m tracker.main crops video.mov tracks.json truth.txt --out DIR --split train
   python -m tracker.main eval [--details] [--export-crops]   # score every reviewed session
+  python -m tracker.main court VIDEO [--points ...]   # court calibration for shot charts
+  python -m tracker.main chart [--all | SESSION ...]  # shot chart PNGs in charts/
+  python -m tracker.main engines [--video VIDEO]      # TensorRT engines for both models
 """
 from __future__ import annotations
 
@@ -43,6 +46,9 @@ def process_file(
         str(path), progress=lambda i, n: log.info("  %s: frame %d/%d", path.name, i, n)
     )
     shots = analyze_frames(frames, info.fps, cfg)
+    from .court import locate_session
+
+    cal = locate_session(shots, frames, info.fps, (info.width, info.height), cfg.courts, cfg.court)
     if classifier is not None:
         from .classify import apply_classifier
 
@@ -80,8 +86,18 @@ def process_file(
     if save:
         from .db import save_session
 
-        sid = save_session(cfg.database_url, info, path.name, media.recorded_at(path), rows)
+        sid = save_session(cfg.database_url, info, path.name, media.recorded_at(path), rows,
+                           court=cal.name if cal else None, court_type=cal.court if cal else None)
         log.info("saved session %d", sid)
+        if any(r["court_x_m"] is not None for r in rows):
+            from .courtcli import render_from_db
+
+            try:  # this session's chart, and the all-time one
+                render_from_db(cfg, [path.name], title=path.stem)
+                render_from_db(cfg, title="All sessions")
+                log.info("shot charts -> %s", cfg.charts)
+            except Exception as e:  # noqa: BLE001 - a chart is never worth failing a session for
+                log.warning("shot chart failed: %s", e)
     return rows
 
 
@@ -154,6 +170,21 @@ def main(argv: list[str] | None = None) -> None:
     cr.add_argument("--out", type=Path, required=True, help="dataset folder, e.g. /models/datasets/makecls")
     cr.add_argument("--split", default="train", choices=["train", "val"])
     cr.add_argument("--preview", action="store_true", help="also write viewable strips to OUT/preview/")
+    co = sub.add_parser("court", help="court calibration for shot locations (one per camera spot)")
+    co.add_argument("video")
+    co.add_argument("--name", help="calibration name (default: the video's name)")
+    co.add_argument("--at", type=float, default=3.0, help="seconds into the video for the frame (default 3)")
+    co.add_argument("--points", help='the 4 paint corners from the page: "x,y x,y x,y x,y"')
+    co.add_argument("--court", default="nba", choices=["nba", "ncaa", "hs", "fiba"])
+    co.add_argument("--rim", help="rim box x1,y1,x2,y2 (default: detect it)")
+    ch = sub.add_parser("chart", help="shot chart PNG(s) in charts/ from the database")
+    ch.add_argument("sessions", nargs="*", help="video names (default: all sessions)")
+    ch.add_argument("--all", action="store_true")
+    ch.add_argument("--since", help="only sessions recorded on/after this date, e.g. 2026-12-01")
+    ch.add_argument("--out", help="output PNG path")
+    en = sub.add_parser("engines", help="build TensorRT engines for OBJECT_MODEL and POSE_MODEL")
+    en.add_argument("--video", help="a video to take the frame size from (default: newest in processed/)")
+    en.add_argument("--size", help="frame size instead of a video, e.g. 1920x1080")
     ev = sub.add_parser("eval", help="score every session that has a debug/<video>_truth.txt")
     ev.add_argument("--details", action="store_true", help="also list each session's problem shots")
     ev.add_argument("--export-crops", action="store_true",
@@ -169,6 +200,14 @@ def main(argv: list[str] | None = None) -> None:
     ev.add_argument("--rescue-offset", type=float)
     ev.add_argument("sessions", nargs="*", help="only these videos (name or name without extension)")
     args = ap.parse_args(argv)
+
+    if args.cmd in ("court", "chart", "engines"):
+        from . import courtcli
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+        {"court": courtcli.cmd_court, "chart": courtcli.cmd_chart, "engines": courtcli.cmd_engines}[args.cmd](
+            args, Config())
+        return
 
     if args.cmd == "eval":
         from .evaluate import Settings, run

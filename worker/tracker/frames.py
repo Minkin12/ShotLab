@@ -103,5 +103,13 @@ class Shot:
     # "ok": False if the arc metrics were skipped}; arc_note says why they were skipped
     arc_fit: dict | None = None
     arc_note: str | None = None
+    # where it was shot from (court.py; needs a court calibration for the camera spot)
+    feet_frame: int | None = None
+    feet_px: tuple[float, float] | None = None  # image point of the feet used
+    court_x_m: float | None = None  # metres right of the basket, facing it
+    court_y_m: float | None = None  # metres out from the basket towards half court
+    shot_distance_m: float | None = None
+    zone: str | None = None
+    is_three: bool | None = None
     # form metrics (see form.py), keyed by DB column name
     form: dict = field(default_factory=dict)

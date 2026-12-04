@@ -61,6 +61,11 @@ class Config:
 
     # files
     video_root: Path = field(default_factory=lambda: Path(_env("VIDEO_ROOT", "/videos")))
+    # force one court calibration (courts/<name>.json) instead of matching by rim position
+    court: str | None = field(default_factory=lambda: _env("COURT", "").strip() or None)
+    # pose: "shots" = only in the seconds around each shot (faster), "all" = every frame
+    pose_frames: str = field(default_factory=lambda: _env("POSE_FRAMES", "shots").strip().lower())
+    pose_before_s: float = field(default_factory=lambda: float(_env("POSE_BEFORE_S", "2.5")))
     poll_seconds: float = field(default_factory=lambda: float(_env("POLL_SECONDS", "15")))
     make_clips: bool = field(default_factory=lambda: _bool("MAKE_CLIPS", True))
     debug_video: bool = field(default_factory=lambda: _bool("DEBUG_VIDEO", False))
@@ -87,6 +92,14 @@ class Config:
     @property
     def clips(self) -> Path:
         return self.video_root / "clips"
+
+    @property
+    def courts(self) -> Path:
+        return self.video_root / "courts"
+
+    @property
+    def charts(self) -> Path:
+        return self.video_root / "charts"
 
     @property
     def debug(self) -> Path:

@@ -16,3 +16,6 @@ __pycache__/
 
 .DS_Store
 !models/make_cls.pt
+
+models/*.engine
+models/*.onnx

@@ -205,6 +205,61 @@ to 0.6 and 3.0; pass them if your `.env` differs. Only trust the numbers on a se
 
 Retrain as you mark more sessions.
 
+## 7c. Shot charts
+
+ShotLab can map where each shot was taken from (your feet just before you went up), giving
+distance, zone (paint, left/right baseline and wing 2, top 2, corner/wing/top 3) and 2 or 3.
+It needs a one-time **court calibration per camera spot**:
+
+1. Write the setup page from a video taken at that spot:
+   ```bash
+   docker compose run --rm --no-deps tracker court /videos/processed/<video>.mov --name home_court
+   ```
+   (`--at 10` takes the frame from 10 s in, if you're standing in front of the paint at 3 s.)
+2. Open `courts/home_court.html` from the NAS share in a browser. Click the 4 corners of the
+   paint in the order shown, pick the court type (NBA, NCAA, high school, FIBA - they differ in
+   lane width and three-point distance), and copy the command it shows.
+3. Run that command. It saves `courts/home_court.json` and `courts/home_court_check.jpg`:
+   the court lines drawn back onto the frame. If they sit on the real lines, you're set.
+
+Every new session is matched to a calibration automatically by where the rim is in the
+picture, so a second camera spot just needs its own calibration (`COURT=<name>` forces one).
+After that, each processed session gets a chart in `charts/<video>.png`, `charts/all.png` is
+updated, the debug video marks your feet and zone, and Grafana gets **3PT %**, **2PT %**,
+**Make % by distance** and **By zone**. Those panels use your reviewed make/miss where a
+session has a truth file.
+
+```bash
+docker compose run --rm --no-deps tracker chart                       # charts/all.png
+docker compose run --rm --no-deps tracker chart --since 2026-12-01    # one period
+docker compose run --rm --no-deps tracker chart shoot_around_2026-12-01_1217   # one session
+```
+
+Sessions processed before the calibration existed have no locations; move them back to
+`incoming/` to add them (then run `tracker eval` again for their scores).
+
+## 7d. Speed
+
+**Pose only around shots** (default, `POSE_FRAMES=shots`): ball and rim are detected on every
+frame, then pose only runs in the `POSE_BEFORE_S` (2.5) seconds before each shot goes up - all
+the form, release and shot-location code uses. Results are identical to running pose on every
+frame; the debug video just shows the skeleton only near shots. `POSE_FRAMES=all` goes back.
+
+**TensorRT** (NVIDIA only): compiles both models for your GPU, typically 1.5-2x faster inference.
+The image includes TensorRT (build with `--build-arg TENSORRT=false` to skip it). Build the
+engines once - a few minutes - then point `.env` at them:
+
+```bash
+docker compose run --rm --no-deps tracker engines          # uses the newest video's frame size
+# put the two printed lines in .env (OBJECT_MODEL=..., POSE_MODEL=...), then
+docker compose up -d tracker
+```
+
+An engine only works on the GPU, driver/TensorRT version and frame size it was built for:
+re-run `tracker engines` after a driver or image update, a new GPU, or a different video
+resolution or orientation (the tracker warns when the size doesn't match). Keep the `.pt` files
+- they're the source - and don't commit `.engine` files.
+
 ## 8. Ideas for later
 
 - **Shot chart:** map court lines to pixel positions (a homography) to plot where each shot came from and get percentages by zone.

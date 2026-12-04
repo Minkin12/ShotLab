@@ -77,6 +77,7 @@ def write_debug_video(
     banner, banner_until = "", -1
     arcs = [(s, _arc_points(s, info.fps)) for s in shots if s.arc_fit]
     show_until = {s.number: s.end_frame + int(1.5 * info.fps) for s in shots}
+    feet = [s for s in shots if s.feet_px is not None and s.zone]
     for f in frames:
         ok, img = cap.read()
         if not ok:
@@ -102,6 +103,11 @@ def write_debug_video(
         for s, (curve, used, end_pt) in arcs:
             if s.arc_fit["start"] <= f.idx <= show_until[s.number]:
                 _draw_arc(img, s, curve, used, end_pt, f.idx)
+        for s in feet:  # where the shot was taken from (shot charts)
+            if s.feet_frame <= f.idx <= s.feet_frame + int(info.fps):
+                x, y = (int(v) for v in s.feet_px)
+                cv2.ellipse(img, (x, y), (26, 9), 0, 0, 360, (255, 0, 255), 2)
+                cv2.putText(img, s.zone, (x + 30, y + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 0, 255), 2)
         if f.idx in releases:
             s = releases[f.idx]
             hand = s.form.get("shooting_hand")
@@ -116,7 +122,8 @@ def write_debug_video(
             makes += int(s.made)
             arc = (f"arc {s.launch_angle_deg}  entry {s.entry_angle_deg}" if s.launch_angle_deg is not None
                    else f"arc skipped: {s.arc_note or 'no fit'}")
-            banner = f"{'MAKE' if s.made else 'MISS'}  {arc}"
+            where = f"  |  {s.zone} {s.shot_distance_m / 0.3048:.0f} ft" if s.zone else ""
+            banner = f"{'MAKE' if s.made else 'MISS'}  {arc}{where}"
             banner_until = f.idx + int(1.5 * info.fps)
         cv2.putText(img, f"{makes}/{attempts}", (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (255, 255, 255), 4)
         if f.idx <= banner_until:

@@ -8,6 +8,8 @@ CREATE TABLE sessions (
     fps          REAL,
     frame_count  INTEGER,
     duration_s   REAL,
+    court        TEXT,     -- court calibration used (courts/<name>.json), if any
+    court_type   TEXT,     -- nba / ncaa / hs / fiba
     notes        TEXT
 );
 
@@ -27,6 +29,12 @@ CREATE TABLE shots (
     entry_angle_deg       REAL,
     release_speed_mps     REAL,
     apex_above_rim_m      REAL,
+    -- where it was shot from (needs a court calibration)
+    court_x_m             REAL,      -- metres right of the basket, facing it
+    court_y_m             REAL,      -- metres out from the basket
+    shot_distance_m       REAL,
+    zone                  TEXT,      -- paint, left wing 2, top 3, right corner 3, ...
+    is_three              BOOLEAN,
 
     -- form (pose)
     shooting_hand         TEXT,

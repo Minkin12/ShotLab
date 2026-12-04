@@ -994,6 +994,315 @@
         "showHeader": true,
         "cellHeight": "sm"
       }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "3PT %",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "shotdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "shotdb"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT round(100.0 * avg((COALESCE(truth_made, made))::int), 1) FROM shots WHERE $__timeFilter(shot_time) AND is_three"
+        }
+      ],
+      "description": "Where you shot from, mapped from your feet before each shot. Needs a court calibration for the camera spot (tracker court). Uses your reviewed make/miss where a session has a truth file. PNG charts are in the charts/ folder.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "2PT %",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "shotdb"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 60,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "shotdb"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT round(100.0 * avg((COALESCE(truth_made, made))::int), 1) FROM shots WHERE $__timeFilter(shot_time) AND NOT is_three"
+        }
+      ],
+      "description": "Where you shot from, mapped from your feet before each shot. Needs a court calibration for the camera spot (tracker court). Uses your reviewed make/miss where a session has a truth file. PNG charts are in the charts/ folder.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Shots located",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "shotdb"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 60,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "shotdb"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT round(100.0 * count(zone) / nullif(count(*), 0), 1) FROM shots WHERE $__timeFilter(shot_time)"
+        }
+      ],
+      "description": "Where you shot from, mapped from your feet before each shot. Needs a court calibration for the camera spot (tracker court). Uses your reviewed make/miss where a session has a truth file. PNG charts are in the charts/ folder.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 21,
+      "type": "barchart",
+      "title": "Make % by distance",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "shotdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "shotdb"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT (floor(shot_distance_m / 0.3048 / 3) * 3)::int || '-' || (floor(shot_distance_m / 0.3048 / 3) * 3 + 3)::int\n       || ' ft (n=' || count(*) || ')' AS distance,\n       round(100.0 * avg((COALESCE(truth_made, made))::int), 1) AS \"make %\"\nFROM shots\nWHERE $__timeFilter(shot_time) AND shot_distance_m IS NOT NULL\nGROUP BY floor(shot_distance_m / 0.3048 / 3)\nHAVING count(*) >= 3\nORDER BY floor(shot_distance_m / 0.3048 / 3)"
+        }
+      ],
+      "description": "Where you shot from, mapped from your feet before each shot. Needs a court calibration for the camera spot (tracker court). Uses your reviewed make/miss where a session has a truth file. PNG charts are in the charts/ folder.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "distance",
+        "orientation": "vertical",
+        "showValue": "auto",
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": -30
+      }
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "By zone",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "shotdb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 60,
+        "w": 12,
+        "h": 13
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "shotdb"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT zone AS \"zone\", count(*) AS \"attempts\", count(*) FILTER (WHERE COALESCE(truth_made, made)) AS \"makes\",\n       round(100.0 * avg((COALESCE(truth_made, made))::int), 1) AS \"make %\",\n       round(avg(shot_distance_m / 0.3048)::numeric, 1) AS \"avg ft\"\nFROM shots\nWHERE $__timeFilter(shot_time) AND zone IS NOT NULL\nGROUP BY zone\nORDER BY array_position(ARRAY['left corner 3','left wing 3','top 3','right wing 3','right corner 3',\n         'left baseline 2','left wing 2','top 2','right wing 2','right baseline 2','paint'], zone)"
+        }
+      ],
+      "description": "Where you shot from, mapped from your feet before each shot. Needs a court calibration for the camera spot (tracker court). Uses your reviewed make/miss where a session has a truth file. PNG charts are in the charts/ folder.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "make %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-RdYlGr"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
     }
   ]
 }

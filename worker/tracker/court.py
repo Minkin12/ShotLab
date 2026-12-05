@@ -215,22 +215,42 @@ def feet_point(by_idx: dict[int, FrameData], shot: Shot, fps: float) -> tuple[in
     return best
 
 
-def locate_shots(shots: list[Shot], frames: list[FrameData], fps: float, cal: Calibration) -> int:
-    """Set court position, distance, zone and 2/3 on each shot. Returns how many were located."""
+LOCATION_FIELDS = ("court_x_m", "court_y_m", "shot_distance_m", "zone", "is_three")
+
+
+def place(px: tuple[float, float], cal: Calibration) -> dict | None:
+    """Court location fields for a feet point in the picture, or None if it's off the court."""
+    x, y = cal.to_court(*px)
+    if not (-9.0 <= x <= 9.0 and -cal.spec.baseline_to_basket - 0.5 <= y <= 13.0):
+        return None
+    zone, three = classify_location(x, y, cal.spec)
+    return {"court_x_m": round(x, 2), "court_y_m": round(y, 2), "shot_distance_m": round(math.hypot(x, y), 2),
+            "zone": zone, "is_three": three}
+
+
+def find_feet(shots: list[Shot], frames: list[FrameData], fps: float) -> None:
+    """Where each shooter's feet were in the picture - saved with the shot, so it can be mapped onto
+    the court again later (tracker relocate) without re-processing the video."""
     by_idx = {f.idx: f for f in frames}
-    spec, n = cal.spec, 0
     for s in shots:
         fp = feet_point(by_idx, s, fps)
-        if fp is None:
+        if fp is not None:
+            s.feet_frame, s.feet_px = fp
+
+
+def locate_shots(shots: list[Shot], frames: list[FrameData], fps: float, cal: Calibration) -> int:
+    """Set court position, distance, zone and 2/3 on each shot. Returns how many were located."""
+    if any(s.feet_px is None for s in shots):
+        find_feet([s for s in shots if s.feet_px is None], frames, fps)
+    n = 0
+    for s in shots:
+        loc = place(s.feet_px, cal) if s.feet_px is not None else None
+        if loc is None:
+            if s.feet_px is not None:
+                log.info("shot %d: location is off the court - skipped", s.number)
             continue
-        x, y = cal.to_court(*fp[1])
-        if not (-9.0 <= x <= 9.0 and -spec.baseline_to_basket - 0.5 <= y <= 13.0):
-            log.info("shot %d: location (%.1f, %.1f) m is off the court - skipped", s.number, x, y)
-            continue
-        s.feet_frame, s.feet_px = fp
-        s.court_x_m, s.court_y_m = round(x, 2), round(y, 2)
-        s.shot_distance_m = round(math.hypot(x, y), 2)
-        s.zone, s.is_three = classify_location(x, y, spec)
+        for k, v in loc.items():
+            setattr(s, k, v)
         n += 1
     return n
 
@@ -311,8 +331,262 @@ def fit_camera_move(frame: np.ndarray, guess: Calibration, rim: Box) -> tuple[Ca
     if abs(q[2]) > math.radians(8) or abs(q[3]) > math.log(1.25):
         return None, math.inf  # implausible for "the same spot, set up a bit differently"
     sim = Calibration(guess.name, guess.court, guess.image_size, [tuple(map(float, p)) for p in moved(q)], guess.rim)
-    final, _, after = snap_to_lines(frame, sim, max_move=0.01, reach=0.03, require_improvement=False)
+    # Full perspective: moving the tripod changes the shape of the court in the picture, not just
+    # its position. Fit all 4 corners from the shift/rotate/zoom result, with colour edges as
+    # evidence too (paint against court), twice so the search band follows the fit.
+    final = sim
+    for cap_frac, reach in ((0.02, 0.05), (0.01, 0.03), (0.005, 0.015)):  # coarse to fine
+        final, _, after = snap_to_lines(frame, final, max_move=0.06, reach=reach, require_improvement=False,
+                                        anchor=0.01, use_edges=True, cap_frac=cap_frac, two_sided=True)
     return final, after
+
+
+RIM_HEIGHT, RIM_RADIUS = 3.048, 0.2286
+
+
+@dataclass
+class CameraPose:
+    """A pinhole camera over the court: focal length f (px, principal point at the image centre),
+    rotation R and translation t mapping court (x, y, z up) to camera coordinates."""
+    f: float
+    R: np.ndarray
+    t: np.ndarray
+    size: tuple[int, int]
+
+    @property
+    def K(self) -> np.ndarray:
+        return np.array([[self.f, 0, self.size[0] / 2], [0, self.f, self.size[1] / 2], [0, 0, 1.0]])
+
+    @property
+    def centre(self) -> np.ndarray:
+        return -self.R.T @ self.t
+
+    def project(self, p3: np.ndarray) -> np.ndarray:
+        """(N, 3) court points -> (N, 2) pixels (NaN behind the camera)."""
+        c = np.atleast_2d(p3) @ self.R.T + self.t
+        uv = c @ self.K.T
+        out = uv[:, :2] / uv[:, 2:3]
+        out[c[:, 2] <= 0.05] = np.nan
+        return out
+
+    def floor_homography(self) -> np.ndarray:
+        """Court floor (x, y) -> image."""
+        return self.K @ np.c_[self.R[:, 0], self.R[:, 1], self.t]
+
+    def rim_centre(self) -> np.ndarray:
+        a = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+        ring = np.c_[RIM_RADIUS * np.cos(a), RIM_RADIUS * np.sin(a), np.full(len(a), RIM_HEIGHT)]
+        p = self.project(ring)
+        return (np.nanmin(p, axis=0) + np.nanmax(p, axis=0)) / 2  # centre of the rim's box, like a detection
+
+    def calibration(self, cal: Calibration) -> Calibration | None:
+        hm = self.floor_homography()
+        pts = []
+        for x, y in paint_corners(cal.spec):
+            q = hm @ [x, y, 1.0]
+            if q[2] <= 0:
+                return None
+            pts.append((float(q[0] / q[2]), float(q[1] / q[2])))
+        try:
+            return Calibration(cal.name, cal.court, self.size, pts, cal.rim)
+        except (cv2.error, np.linalg.LinAlgError, ValueError):
+            return None
+
+
+def _rotation(v: np.ndarray) -> np.ndarray:
+    return cv2.Rodrigues(np.asarray(v, float).reshape(3, 1))[0]
+
+
+def camera_from(cal: Calibration) -> CameraPose | None:
+    """Recover the camera (focal length, position, aim) from a floor calibration - a pinhole camera
+    with square pixels and the principal point at the image centre, as a phone is."""
+    w, h = cal.image_size
+    T = np.array([[1, 0, -w / 2], [0, 1, -h / 2], [0, 0, 1.0]])
+    hc = T @ cal.H_inv
+    h1, h2, h3 = hc[:, 0], hc[:, 1], hc[:, 2]
+    cands = []
+    if abs(h1[2] * h2[2]) > 1e-12:
+        cands.append(-(h1[0] * h2[0] + h1[1] * h2[1]) / (h1[2] * h2[2]))
+    if abs(h2[2] ** 2 - h1[2] ** 2) > 1e-12:
+        cands.append((h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2) / (h2[2] ** 2 - h1[2] ** 2))
+    f2 = [c for c in cands if c > 0]
+    if not f2:
+        return None
+    f = float(np.clip(math.sqrt(np.median(f2)), 0.3 * w, 4.0 * w))
+    kinv = np.diag([1 / f, 1 / f, 1.0])
+    r1, r2, tt = kinv @ h1, kinv @ h2, kinv @ h3
+    lam = 2.0 / (np.linalg.norm(r1) + np.linalg.norm(r2))
+    r1, r2, tt = r1 * lam, r2 * lam, tt * lam
+    if tt[2] < 0:  # the court has to be in front of the camera
+        r1, r2, tt = -r1, -r2, -tt
+    best = None
+    for sign in (1, -1):  # which way is "up" depends on handedness: the rim must be above its floor point
+        R = np.c_[r1, r2, sign * np.cross(r1, r2)]
+        u, _, vt = np.linalg.svd(R)
+        R = u @ vt
+        if np.linalg.det(R) * sign < 0:
+            continue
+        pose = CameraPose(f, R, tt, (w, h))
+        up, floor_pt = pose.project(np.array([[0, 0, RIM_HEIGHT], [0, 0, 0]]))
+        if not np.isnan(up).any() and up[1] < floor_pt[1]:
+            best = pose
+    return best
+
+
+def fit_camera_pose(frame: np.ndarray, saved: Calibration, rim: Box) -> tuple[Calibration | None, float]:
+    """Where is the camera now? Fit its position and aim (and a little zoom) so the court lines land
+    on the painted ones *and* the hoop - 3.05 m above the basket's floor point - lands on the rim
+    detected in this video. Only physically possible views can come out, so the court can't slide.
+    Starts from the saved camera, plus a few nearby positions against local minima."""
+    from scipy.optimize import minimize
+
+    base = camera_from(saved)
+    if base is None:
+        return None, math.inf
+    w = frame.shape[1]
+    rim_c = np.array([rim.cx, rim.cy])
+    c0 = base.centre
+
+    def pose(q: np.ndarray) -> CameraPose:
+        R = _rotation(q[:3]) @ base.R
+        c = c0 + q[3:6]
+        return CameraPose(base.f * math.exp(q[6]), R, -R @ c, base.size)
+
+    def evaluate(cost) -> callable:
+        def objective(q: np.ndarray) -> float:
+            p = pose(q)
+            cal = p.calibration(saved)
+            if cal is None or p.centre[2] < 0.2:
+                return 1e3
+            rc = p.rim_centre()
+            if np.isnan(rc).any():
+                return 1e3
+            rim_term = (np.linalg.norm(rc - rim_c) / max(rim.w, 1.0)) ** 2  # rim widths, squared
+            zoom = (q[6] / 0.05) ** 2  # same lens: only a few % of zoom (stabilisation crop)
+            return cost(np.array(cal.points).ravel()) + 2.0 * rim_term + 0.5 * zoom
+        return objective
+
+    # coarse: rough lines, from several starting positions (a tripod moved up to ~2 m)
+    starts = [np.zeros(7)] + [np.r_[0, 0, 0, dx, dy, 0, 0] for dx, dy in
+                              ((1, 0), (-1, 0), (0, 1), (0, -1), (1.5, 1.5), (-1.5, -1.5), (1.5, -1.5), (-1.5, 1.5))]
+    guess = saved if base.calibration(saved) is None else base.calibration(saved)
+    coarse_cost, white_near = line_cost(frame, guess, reach=0.08, use_edges=True, cap_frac=0.03, two_sided=True)
+    if white_near < 200:
+        return None, math.inf
+    coarse = evaluate(coarse_cost)
+
+    def refine(q0: np.ndarray) -> tuple[Calibration | None, float, float]:
+        """Coarse fit from q0, then finer: (calibration, objective, px off the painted lines)."""
+        q = minimize(coarse, q0, method="Powell",
+                     options={"xtol": 1e-3, "ftol": 1e-4, "maxfev": 1500,
+                              "direc": np.diag([0.01, 0.01, 0.01, 0.1, 0.1, 0.05, 0.01])}).x
+        fun = math.inf
+        for cap_frac, reach in ((0.015, 0.04), (0.006, 0.02)):
+            cal_now = pose(q).calibration(saved)
+            if cal_now is None:
+                return None, math.inf, math.inf
+            cost, _ = line_cost(frame, cal_now, reach=reach, use_edges=True, cap_frac=cap_frac, two_sided=True)
+            r = minimize(evaluate(cost), q, method="Powell",
+                         options={"xtol": 1e-4, "ftol": 1e-5, "maxfev": 2500,
+                                  "direc": np.diag([0.003, 0.003, 0.003, 0.03, 0.03, 0.02, 0.005])})
+            q, fun = r.x, r.fun
+        cal = pose(q).calibration(saved)
+        if cal is None:
+            return None, math.inf, math.inf
+        cal = Calibration(cal.name, cal.court, cal.image_size, cal.points, (rim.x1, rim.y1, rim.x2, rim.y2))
+        one, _ = line_cost(frame, cal, reach=0.02, use_edges=True, cap_frac=0.01)
+        return cal, fun, one(np.array(cal.points).ravel())
+
+    # the saved camera first; if that doesn't fit tightly, also try nearby tripod positions
+    best = refine(starts[0])
+    if not best[2] <= 0.002 * w:
+        for q0 in starts[1:]:
+            r = refine(q0)
+            if r[1] < best[1]:
+                best = r
+    if best[0] is None:
+        return None, math.inf
+    # A real phone isn't a perfect pinhole (slight lens distortion, stabilisation shifting the image
+    # centre): let the corners move a little more on their own - at most 1% of the width, so the
+    # court can't slide - and keep that only if it fits better.
+    final, before, after = snap_to_lines(frame, best[0], max_move=0.01, reach=0.015, require_improvement=False,
+                                         anchor=0.1, use_edges=True, cap_frac=0.006, two_sided=True)
+    one, _ = line_cost(frame, final, reach=0.02, use_edges=True, cap_frac=0.01)
+    after = one(np.array(final.points).ravel())
+    return (final, after) if after <= best[2] else (best[0], best[2])
+
+
+FAMILIES = ("baseline", "lane", "free-throw circle", "three-point line")
+FAMILY_OK = 0.30  # each visible family within this % of the width of the painted lines, on average
+MIN_FAMILIES = 3
+MAX_UNEXPLAINED = 0.25  # share of white paint near the fitted lines that no court line explains
+# (your real high-school court: 5% as high school, 30% as NCAA, 58% as NBA/FIBA)
+
+
+def unexplained_paint(frame: np.ndarray, cal: Calibration, reach: float = 0.02) -> tuple[float, int]:
+    """(share of white paint near the fitted lines that's over 15 cm from every court line, how many
+    white pixels were checked). A wrong court type, or a court slid out of place, leaves real lines
+    unexplained even when its own lines all land on paint."""
+    h, w = frame.shape[:2]
+    white = white_lines(frame)
+    band = np.zeros_like(white)
+    for line in court_lines(cal.spec)[:4]:
+        for x, y in np.vstack([np.linspace(a, b, 40) for a, b in zip(line[:-1], line[1:])]):
+            p = cal.to_image(x, y)
+            if p is not None and 0 <= p[0] < w and 0 <= p[1] < h:
+                cv2.circle(band, (int(p[0]), int(p[1])), max(int(reach * w), 2), 1, -1)
+    ys, xs = np.nonzero(white * band)
+    if len(xs) == 0:
+        return 0.0, 0
+    q = np.c_[xs, ys, np.ones(len(xs))] @ cal.H.T
+    ok = np.abs(q[:, 2]) > 1e-9
+    d = np.full(len(xs), np.inf)
+    d[ok] = court_distance(q[ok, :2] / q[ok, 2:3], cal.spec)
+    return float((d > 0.15).mean()), len(xs)
+
+
+def family_fit(frame: np.ndarray, cal: Calibration) -> list[tuple[str, float, float]]:
+    """(family, fraction of it in the picture, mean px from the painted lines/edges) per line family.
+    A fit can match the lines overall while sliding one family off; checking each catches that."""
+    h, w = frame.shape[:2]
+    cap = w / 100
+    evidence = white_lines(frame) | edges(frame)
+    dist = np.minimum(cv2.distanceTransform(1 - evidence, cv2.DIST_L2, 3), cap)
+    out = []
+    for name, line in zip(FAMILIES, court_lines(cal.spec)[:4]):
+        pts = np.vstack([np.linspace(a, b, 25) for a, b in zip(line[:-1], line[1:])])
+        img = [cal.to_image(x, y) for x, y in pts]
+        inside = [(u, v) for p in img if p is not None for u, v in [p] if 0 <= u < w - 1 and 0 <= v < h - 1]
+        frac = len(inside) / len(pts)
+        d = float(np.mean([dist[int(v), int(u)] for u, v in inside])) if inside else cap
+        out.append((name, frac, d))
+    return out
+
+
+def verify(frame: np.ndarray, cal: Calibration, rim: Box) -> str | None:
+    """None if the calibration is trustworthy for this frame, else the reason it isn't."""
+    w = frame.shape[1]
+    fam = [(n, f, d) for n, f, d in family_fit(frame, cal) if f >= 0.3]
+    if len(fam) < MIN_FAMILIES:
+        return f"only {len(fam)} line families in view"
+    bad = [f"{n} {d:.0f} px off" for n, f, d in fam if d > FAMILY_OK / 100 * w]
+    if bad:
+        return ", ".join(bad)
+    share, n = unexplained_paint(frame, cal)
+    if n >= 300 and share > MAX_UNEXPLAINED:
+        return f"{share:.0%} of the painted lines don't match a {cal.spec.name} court (wrong court type?)"
+    pose = camera_from(cal)
+    if pose is not None:  # the hoop, 3.05 m above the basket's floor point, must land on the detected rim
+        off = np.linalg.norm(pose.rim_centre() - (rim.cx, rim.cy)) / max(rim.w, 1.0)
+        if not off <= 0.6:
+            return f"hoop lands {off:.1f} rim widths from the detected rim"
+        if not 0.3 <= pose.centre[2] <= 5.0:
+            return f"camera would be {pose.centre[2]:.1f} m up"
+        return None
+    base = cal.to_image(0.0, 0.0)  # no camera model: the rim must be (nearly) straight above
+    if base is None or abs(base[0] - rim.cx) > 2.5 * max(rim.w, 1.0) or base[1] < rim.cy:
+        return "rim isn't above the basket's floor point"
+    return None
 
 
 def align_session(cals: list[Calibration], rim: Box | None, size: tuple[int, int], frame: np.ndarray | None,
@@ -332,18 +606,23 @@ def align_session(cals: list[Calibration], rim: Box | None, size: tuple[int, int
                       "run `tracker court` on this video to add one")
     guess = moved_to(base, rim, size)
     if frame is not None:
-        aligned, after = fit_camera_move(frame, guess, rim)
-        cap = size[0] / 100
-        if aligned is not None and after <= GOOD_FIT * cap:
+        aligned, after = fit_camera_pose(frame, guess if guess.image_size != base.image_size else base, rim)
+        if aligned is None:  # couldn't model the camera: fall back to shift/rotate/zoom
+            aligned, after = fit_camera_move(frame, guess, rim)
+        problem = "no court lines found" if aligned is None else verify(frame, aligned, rim)
+        if problem is None:
             return aligned, (f"court {base.name}: aligned to this video (camera moved {shift:.1f} rim widths; "
                              f"lines {after:.1f} px off the painted ones)")
-        why = f"lines {after:.1f} px off after aligning"
+        why = f"alignment not verified: {problem}"
     else:
         why = "no frame to align with"
-    if shift <= MAX_RIM_SHIFT:
-        return guess, f"court {base.name} as saved ({why}; camera hasn't moved)"
-    return None, (f"court {base.name}: camera moved {shift:.1f} rim widths and alignment failed ({why}) - "
-                  "shot locations skipped; run `tracker court` on this video")
+    if forced and shift <= MAX_RIM_SHIFT:
+        # COURT= set: trust the saved calibration even though it couldn't be checked against this video
+        return guess, f"court {base.name} as saved (COURT set; {why})"
+    # The rim staying put doesn't mean the tripod did (people re-aim at the hoop), so an unverified
+    # calibration could be metres off: no locations rather than wrong ones.
+    return None, (f"court {base.name}: {why} - shot locations skipped; check debug/<video>_court.jpg, "
+                  "or run `tracker court` on this video")
 
 
 def locate_session(shots: list[Shot], frames: list[FrameData], fps: float, size: tuple[int, int],
@@ -351,6 +630,7 @@ def locate_session(shots: list[Shot], frames: list[FrameData], fps: float, size:
                    check_image: Path | None = None, frame: np.ndarray | None = None) -> Calibration | None:
     """Locate every shot. `video` (or `frame`) is used to align the calibration to this session;
     `check_image` gets the court lines drawn on the session's background, to verify."""
+    find_feet(shots, frames, fps)  # always: kept for relocating later, even without a calibration now
     if frame is None and video is not None:
         frame = background(video)
     rim = session_rim(frames)
@@ -377,6 +657,15 @@ def line_samples(spec: CourtSpec, per_segment: int = 25) -> np.ndarray:
                       for ln in lines[:4]])
 
 
+def edges(frame: np.ndarray) -> np.ndarray:
+    """Colour edges: where the paint meets the court even without a white line (any channel)."""
+    blur = cv2.GaussianBlur(frame, (5, 5), 0)
+    e = np.zeros(frame.shape[:2], np.uint8)
+    for ch in cv2.split(cv2.cvtColor(blur, cv2.COLOR_BGR2LAB)):
+        e |= cv2.Canny(ch, 20, 50)
+    return (e > 0).astype(np.uint8)
+
+
 def white_lines(frame: np.ndarray) -> np.ndarray:
     """Mask of bright, unsaturated pixels: painted court lines."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -384,7 +673,9 @@ def white_lines(frame: np.ndarray) -> np.ndarray:
 
 
 def snap_to_lines(frame: np.ndarray, cal: Calibration, max_move: float = 0.02, reach: float = 0.03,
-                  require_improvement: bool = True, anchor: float = 0.1) -> tuple[Calibration, float, float]:
+                  require_improvement: bool = True, anchor: float = 0.1,
+                  use_edges: bool = False, cap_frac: float = 0.01,
+                  two_sided: bool = False) -> tuple[Calibration, float, float]:
     """Nudge the 4 clicked points so the court's lines land on the painted ones.
 
     Clicks are a few pixels off, and at the far corners that error is magnified across the
@@ -396,7 +687,7 @@ def snap_to_lines(frame: np.ndarray, cal: Calibration, max_move: float = 0.02, r
     from scipy.optimize import minimize
 
     w = frame.shape[1]
-    cost, white_near = line_cost(frame, cal, reach)
+    cost, white_near = line_cost(frame, cal, reach, use_edges, cap_frac, two_sided)
 
     start = np.array(cal.points, dtype=float)
     click_px = w / 400  # how far off a careful click typically is (about 5 px at 1920)
@@ -419,14 +710,54 @@ def snap_to_lines(frame: np.ndarray, cal: Calibration, max_move: float = 0.02, r
     return snapped, before, after
 
 
-def line_cost(frame: np.ndarray, cal: Calibration, reach: float = 0.03):
+def court_distance(p: np.ndarray, spec: CourtSpec) -> np.ndarray:
+    """Distance (m) from floor points (N, 2) to the nearest painted court line, computed exactly:
+    baseline, lane, the whole free-throw circle (its dashed half inside the lane is paint too),
+    and the three-point line."""
+    x, y = p[:, 0], p[:, 1]
+    b = -spec.baseline_to_basket
+    ft = spec.baseline_to_ft - spec.baseline_to_basket
+    hw = spec.lane_width / 2
+
+    def seg(ax, ay, bx, by):
+        dx, dy = bx - ax, by - ay
+        t = np.clip(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1)
+        return np.hypot(x - (ax + t * dx), y - (ay + t * dy))
+
+    yb, r, c = spec.three_break, spec.three_arc, spec.three_corner
+    d = [
+        seg(-7.62, b, 7.62, b),  # baseline
+        seg(-hw, b, -hw, ft), seg(hw, b, hw, ft), seg(-hw, ft, hw, ft),  # lane
+        np.abs(np.hypot(x, y - ft) - 1.83),  # free-throw circle
+        seg(c, b, c, yb), seg(-c, b, -c, yb),  # three-point corners
+    ]
+    a0 = math.atan2(yb, c)  # the arc runs from angle a0 to pi - a0, ending on the corner lines
+    th = np.arctan2(y, x)
+    on_arc = (th >= a0) & (th <= math.pi - a0)
+    ends = np.minimum(np.hypot(x - c, y - yb), np.hypot(x + c, y - yb))
+    d.append(np.where(on_arc, np.abs(np.hypot(x, y) - r), ends))
+    return np.min(np.stack(d), axis=0)
+
+
+def _sample(img: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Bilinear lookup, so the cost changes smoothly with sub-pixel moves (the optimizer stalls on
+    the flat steps that rounding to whole pixels makes)."""
+    u0, v0 = np.floor(u).astype(int), np.floor(v).astype(int)
+    fu, fv = u - u0, v - v0
+    a, b = img[v0, u0], img[v0, u0 + 1]
+    c, d = img[v0 + 1, u0], img[v0 + 1, u0 + 1]
+    return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv
+
+
+def line_cost(frame: np.ndarray, cal: Calibration, reach: float = 0.03, use_edges: bool = False,
+              cap_frac: float = 0.01, two_sided: bool = False):
     """(cost(flat 4 image points) -> mean px from the court lines to the painted ones, capped at 1% of
     the width; number of white pixels near where `cal` puts the lines)."""
     h, w = frame.shape[:2]
-    cap = w / 100  # pixels: an error this big counts the same as a missing line
+    cap = cap_frac * w  # pixels: an error this big counts the same as a missing line
     samples = np.c_[line_samples(cal.spec), np.ones(len(line_samples(cal.spec)))]
     dst = paint_corners(cal.spec).astype(np.float32)
-    white = white_lines(frame)
+    white = white_lines(frame) | (edges(frame) if use_edges else 0)
     # only white near where `cal` puts the lines (not other courts' lines)
     band = np.zeros_like(white)
     for p in samples @ cal.H_inv.T:
@@ -434,7 +765,31 @@ def line_cost(frame: np.ndarray, cal: Calibration, reach: float = 0.03):
             cv2.circle(band, (int(p[0] / p[2]), int(p[1] / p[2])), int(reach * w), 1, -1)
     dist = np.minimum(cv2.distanceTransform(1 - white * band, cv2.DIST_L2, 3), cap)
 
+    # Two-sided: the painted lines near the fit must also be explained by court lines. Otherwise a
+    # line can slide along itself (the lane along its length, the arc around itself) for free.
+    ys, xs = np.nonzero(white * band)
+    if len(xs) > 1000:
+        pick = np.random.default_rng(0).choice(len(xs), 1000, replace=False)
+        xs, ys = xs[pick], ys[pick]
+    paint_px = np.c_[xs, ys, np.ones(len(xs))].astype(float)
+    TRUNC_M = 0.25
+
+    def unexplained(flat: np.ndarray) -> float:
+        """Mean distance (truncated, as a fraction of TRUNC_M) from painted pixels to the court lines."""
+        if len(paint_px) < 50:
+            return 0.0
+        hm = cv2.getPerspectiveTransform(flat.reshape(4, 2).astype(np.float32), dst).astype(float)
+        q = paint_px @ hm.T
+        ok = np.abs(q[:, 2]) > 1e-9
+        xy = q[ok, :2] / q[ok, 2:3]
+        d = np.minimum(court_distance(xy, cal.spec), TRUNC_M)
+        return float((d.sum() + TRUNC_M * (~ok).sum()) / len(q) / TRUNC_M)
+
     def cost(flat: np.ndarray) -> float:
+        one = one_sided(flat)
+        return one + cap * unexplained(flat) if two_sided else one
+
+    def one_sided(flat: np.ndarray) -> float:
         try:
             hi = np.linalg.inv(cv2.getPerspectiveTransform(flat.reshape(4, 2).astype(np.float32), dst))
         except (cv2.error, np.linalg.LinAlgError):
@@ -444,10 +799,10 @@ def line_cost(frame: np.ndarray, cal: Calibration, reach: float = 0.03):
         p = samples @ hi.T
         ok = p[:, 2] > 0
         u, v = p[ok, 0] / p[ok, 2], p[ok, 1] / p[ok, 2]
-        inside = (u >= 0) & (u < w - 1) & (v >= 0) & (v < h - 1)
+        inside = (u >= 0) & (u < w - 2) & (v >= 0) & (v < h - 2)
         if inside.sum() < 100:
             return cap
-        return float(dist[v[inside].astype(int), u[inside].astype(int)].mean())
+        return float(_sample(dist, u[inside], v[inside]).mean())
 
     return cost, int(white[band > 0].sum())
 

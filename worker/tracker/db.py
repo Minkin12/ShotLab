@@ -18,19 +18,27 @@ MIGRATIONS = [
     "ALTER TABLE shots ADD COLUMN IF NOT EXISTS is_three BOOLEAN",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS court TEXT",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS court_type TEXT",
+    "ALTER TABLE shots ADD COLUMN IF NOT EXISTS feet_x_px REAL",
+    "ALTER TABLE shots ADD COLUMN IF NOT EXISTS feet_y_px REAL",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS frame_w INTEGER",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS frame_h INTEGER",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rim REAL[]",
 ]
 
 
 def save_session(dsn: str, info: VideoInfo, video_file: str, started: datetime, rows: list[dict],
-                 court: str | None = None, court_type: str | None = None) -> int:
+                 court: str | None = None, court_type: str | None = None,
+                 rim: tuple[float, float, float, float] | None = None) -> int:
     with psycopg.connect(dsn) as conn, conn.cursor() as cur:
         for sql in MIGRATIONS:
             cur.execute(sql)
         cur.execute("DELETE FROM sessions WHERE video_file = %s", (video_file,))
         cur.execute(
-            """INSERT INTO sessions (video_file, recorded_at, fps, frame_count, duration_s, court, court_type)
-               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (video_file, started, info.fps, info.frame_count, info.duration_s, court, court_type),
+            """INSERT INTO sessions (video_file, recorded_at, fps, frame_count, duration_s, court, court_type,
+                                    frame_w, frame_h, rim)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (video_file, started, info.fps, info.frame_count, info.duration_s, court, court_type,
+             info.width, info.height, list(rim) if rim else None),
         )
         session_id = cur.fetchone()[0]
         if rows:

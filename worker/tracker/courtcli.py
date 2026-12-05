@@ -103,6 +103,16 @@ def cmd_court(args, cfg: Config) -> None:
         off = (base[0] - rim.cx) / rim.w
         print(f"Floor point under the basket is {off:+.1f} rim widths left/right of the rim centre "
               "(expect within about +-1; much more means a wrong court type or point order).")
+    if not args.no_relocate:
+        from .relocate import relocate
+
+        print("\nPlacing the shots of every session with this calibration (a few seconds each):")
+        try:
+            res = relocate(cfg)
+            print(f"{sum(r.located for r in res)} shots located in {sum(1 for r in res if r.located)}/{len(res)} "
+                  "sessions. Charts updated in charts/.")
+        except Exception as e:  # noqa: BLE001 - the calibration is saved either way
+            print(f"(couldn't relocate sessions: {e} - run `tracker relocate` later)")
 
 
 # --------------------------------------------------------------------------- #

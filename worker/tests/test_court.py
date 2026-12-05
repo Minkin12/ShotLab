@@ -77,7 +77,7 @@ def test_shots_get_located(tmp_path):
     shots = analyze_frames(frames, 60.0, cfg)
     cal = _cal()
     cal.save(tmp_path)
-    got = court.locate_session(shots, frames, 60.0, (1280, 720), tmp_path)
+    got = court.locate_session(shots, frames, 60.0, (1280, 720), tmp_path, forced="spot")
     s = shots[0]
     assert got.name == "spot" and s.feet_px == (380.0, 780.0)  # synthetic ankles
     x, y = cal.to_court(380.0, 780.0)
@@ -136,7 +136,8 @@ def test_court_command(tmp_path, monkeypatch, capsys):
     main(["court", str(v), "--at", "0.1"])
     assert (tmp_path / "courts" / "spot.html").exists()
     pts = " ".join(f"{x:g},{y:g}" for x, y in IMG_PTS)
-    main(["court", str(v), "--at", "0.1", "--points", pts, "--court", "nba", "--rim", "970,292.5,1030,307.5"])
+    main(["court", str(v), "--at", "0.1", "--points", pts, "--court", "nba", "--rim", "970,292.5,1030,307.5",
+          "--no-relocate"])
     saved = json.loads((tmp_path / "courts" / "spot.json").read_text())
     assert saved["court"] == "nba" and saved["image_size"] == [1280, 720] and saved["rim"][0] == 970
     assert (tmp_path / "courts" / "spot_check.jpg").exists()
@@ -215,41 +216,6 @@ def _floor_err(cal, truth):
     return np.mean([math.dist(cal.to_court(*p), truth.to_court(*p)) for p in pts])
 
 
-def test_session_aligned_after_camera_moved():
-    saved = court.Calibration("home", "hs", (1920, 1080), TRUE_PTS, TRUE_RIM)
-    today = _moved_view(saved)
-    frame = _court_frame(today)
-    rim = Box(*today.rim)
-    assert court.pick_calibration([saved], rim, (1920, 1080))[0] is None  # old matcher: too far, gives up
-    cal, msg = court.align_session([saved], rim, (1920, 1080), frame)
-    assert cal is not None and "aligned" in msg
-    assert _floor_err(cal, today) < 0.10  # within 10 cm on the floor
-    assert _floor_err(saved, today) > 0.25  # using the old calibration unchanged would be well off
-
-
-def test_session_not_aligned_without_lines():
-    saved = court.Calibration("home", "hs", (1920, 1080), TRUE_PTS, TRUE_RIM)
-    blank = np.full((1080, 1920, 3), (140, 80, 40), np.uint8)
-    moved = _moved_view(saved)
-    cal, msg = court.align_session([saved], Box(*moved.rim), (1920, 1080), blank)
-    assert cal is None and "alignment failed" in msg  # moved, can't check it: no locations
-    cal, msg = court.align_session([saved], Box(*TRUE_RIM), (1920, 1080), blank)
-    assert cal is not None and "as saved" in msg  # camera didn't move: the saved one is fine
-
-
-def test_different_spot_and_resolution():
-    saved = court.Calibration("home", "hs", (1920, 1080), TRUE_PTS, TRUE_RIM)
-    far_rim = Box(300, 400, 360, 415)
-    assert court.align_session([saved], far_rim, (1920, 1080), None)[0] is None
-    # same view recorded in 4K: everything scales
-    big = court.Calibration("home", "hs", (3840, 2160), [(x * 2, y * 2) for x, y in TRUE_PTS],
-                            tuple(v * 2 for v in TRUE_RIM))
-    frame = _court_frame(big, size=(3840, 2160))
-    cal, msg = court.align_session([saved], Box(*big.rim), (3840, 2160), frame)
-    assert cal is not None and cal.image_size == (3840, 2160)
-    assert _floor_err(cal, big) < 0.10
-
-
 def test_background_removes_players(tmp_path):
     v = tmp_path / "s.mp4"
     vw = cv2.VideoWriter(str(v), cv2.VideoWriter_fourcc(*"mp4v"), 30, (640, 360))
@@ -270,31 +236,85 @@ def test_locate_session_writes_check_image(tmp_path):
     cal.save(tmp_path / "courts")
     frame = np.full((720, 1280, 3), (140, 80, 40), np.uint8)
     got = court.locate_session(shots, frames, 60.0, (1280, 720), tmp_path / "courts", frame=frame,
-                               check_image=tmp_path / "debug" / "s_court.jpg")
+                               check_image=tmp_path / "debug" / "s_court.jpg", forced="spot")
     assert got is not None and (tmp_path / "debug" / "s_court.jpg").exists() and shots[0].zone
 
 
-def _rotated_view(cal, pan, tilt, roll, f=1400.0, size=(1920, 1080)):
-    """The view after turning the phone on its tripod (a real camera rotation, perspective included)."""
-    K = np.array([[f, 0, size[0] / 2], [0, f, size[1] / 2], [0, 0, 1]])
-    a, b, c = map(math.radians, (tilt, pan, roll))
-    Rx = np.array([[1, 0, 0], [0, math.cos(a), -math.sin(a)], [0, math.sin(a), math.cos(a)]])
-    Ry = np.array([[math.cos(b), 0, math.sin(b)], [0, 1, 0], [-math.sin(b), 0, math.cos(b)]])
-    Rz = np.array([[math.cos(c), -math.sin(c), 0], [math.sin(c), math.cos(c), 0], [0, 0, 1]])
-    Hm = K @ Rz @ Ry @ Rx @ np.linalg.inv(K)
-
-    def move(p):
-        q = Hm @ [p[0], p[1], 1.0]
-        return (q[0] / q[2], q[1] / q[2])
-
-    r1, r2 = move(cal.rim[:2]), move(cal.rim[2:])
-    return court.Calibration(cal.name, cal.court, size, [move(p) for p in cal.points], (*r1, *r2))
+# ---- alignment with a real (simulated) camera: tripod moved, phone re-aimed --------------------
+from camsim import HOME, Camera, floor_error  # noqa: E402
 
 
-@pytest.mark.parametrize("pan,tilt,roll", [(-2.5, -1.6, 1.2), (0.5, -2.4, -0.3), (2.8, -1.2, -0.7), (1.6, -2.8, 0.8)])
-def test_session_aligned_after_phone_turned(pan, tilt, roll):
-    saved = court.Calibration("home", "hs", (1920, 1080), TRUE_PTS, TRUE_RIM)
-    today = _rotated_view(saved, pan, tilt, roll)
-    cal, msg = court.align_session([saved], Box(*today.rim), (1920, 1080), _court_frame(today))
+def _moved(dx, dy, dz=0.0, aim=(0, 0, 0)):
+    return Camera(np.array(HOME["pos"]) + [dx, dy, dz], np.array(HOME["target"]) + aim)
+
+
+def test_camera_recovered_from_a_calibration():
+    for pos, tgt in [(HOME["pos"], HOME["target"]), ((6, 9, 2.0), (0, 3, 0)), ((-7, 5, 1.2), (1, 2, 0.5))]:
+        cam = Camera(pos, tgt)
+        pose = court.camera_from(cam.calibration())
+        assert pose.f == pytest.approx(1400, rel=0.01)
+        assert pose.centre == pytest.approx(np.array(pos), abs=0.02)
+        assert pose.rim_centre() == pytest.approx(np.array(cam.rim_box()).reshape(2, 2).mean(0), abs=1.0)
+
+
+@pytest.mark.parametrize("dx,dy,dz,aim,lane_lines", [
+    (0.4, -0.7, -0.2, (0.3, -0.2, 0.1), True),
+    (-1.2, 1.0, 0.1, (-0.4, 0.3, 0.0), False),  # no white lane lines: the paint's colour edge does it
+    (1.1, -1.4, 0.1, (0.0, 0.5, -0.2), True),
+])
+def test_tripod_moved_is_aligned(dx, dy, dz, aim, lane_lines):
+    saved = Camera(**HOME).calibration()
+    cam = _moved(dx, dy, dz, aim)
+    cal, msg = court.align_session([saved], Box(*cam.rim_box()), (1920, 1080), cam.render(lane_lines=lane_lines))
     assert cal is not None, msg
-    assert _floor_err(cal, today) < 0.10 < _floor_err(saved, today)
+    assert floor_error(cal, cam) < 0.15 < floor_error(saved, cam)
+
+
+def test_bad_inputs_are_refused_not_guessed():
+    home = Camera(**HOME)
+    saved = home.calibration()
+    cam = _moved(0.6, -0.8, 0.1)
+    frame, rim = cam.render(seed=3), np.array(cam.rim_box())
+    w = rim[2] - rim[0]
+    # a misdetected rim
+    assert court.align_session([saved], Box(*(rim + [3 * w, 0, 3 * w, 0])), (1920, 1080), frame)[0] is None
+    # no lines to check against: refused, even though the rim is where it was (the tripod moved)
+    blank = np.full((1080, 1920, 3), (140, 80, 40), np.uint8)
+    cal, msg = court.align_session([saved], Box(*rim), (1920, 1080), blank)
+    assert cal is None and "skipped" in msg
+    cal, msg = court.align_session([saved], Box(*rim), (1920, 1080), blank, forced="spot")
+    assert cal is not None and "COURT set" in msg  # unless you force it
+    # a calibration saved with the wrong court type
+    nba = court.Calibration("spot", "nba", saved.image_size,
+                            [home.floor(x, y) for x, y in court.paint_corners(court.COURTS["nba"])], saved.rim)
+    assert court.align_session([nba], Box(*rim), (1920, 1080), frame)[0] is None
+
+
+def test_other_resolution_same_view():
+    saved = Camera(**HOME).calibration()
+    cam = Camera(HOME["pos"], HOME["target"], f=2800.0, size=(3840, 2160))  # same view, recorded in 4K
+    cal, msg = court.align_session([saved], Box(*cam.rim_box()), (3840, 2160), cam.render())
+    assert cal is not None and cal.image_size == (3840, 2160), msg
+    assert floor_error(cal, cam) < 0.15
+
+
+def test_unexplained_paint_separates_court_types():
+    home = Camera(**HOME)
+    frame = home.render(distractors=False)
+    right = home.calibration("hs")
+    wrong = court.Calibration("x", "nba", right.image_size, right.points, right.rim)  # same clicks, wrong type
+    assert court.unexplained_paint(frame, right)[0] < court.MAX_UNEXPLAINED < court.unexplained_paint(frame, wrong)[0]
+
+
+def test_place_and_feet_kept_without_calibration(tmp_path):
+    cal = Camera(**HOME).calibration()
+    cam = Camera(**HOME)
+    loc = court.place(cam.floor(5.5, 5.5), cal)
+    assert loc["zone"] == "right wing 3" and loc["is_three"] and loc["shot_distance_m"] == pytest.approx(7.78, abs=0.05)
+    assert cam.floor(0, 15) is not None and court.place(cam.floor(0, 15), cal) is None  # past half court
+    # no calibration at all: feet positions are still found and saved for relocating later
+    frames, _ = shot_frames(target_x=RIM.cx)
+    shots = analyze_frames(frames, 60.0, Config())
+    assert court.locate_session(shots, frames, 60.0, (1280, 720), tmp_path / "none") is None
+    row = shot_row(shots[0], 60.0)
+    assert (row["feet_x_px"], row["feet_y_px"]) == (380.0, 780.0) and row["zone"] is None

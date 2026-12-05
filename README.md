@@ -223,13 +223,28 @@ It needs a one-time **court calibration per camera spot**:
    the court lines drawn back onto the frame. If they sit on the real lines, you're set.
 
 The camera doesn't have to be in exactly the same place each time. Every session is
-**re-aligned automatically**: ShotLab takes the nearest calibration (by where the rim is in the
-picture), fits how the view changed - shift, rotation, zoom - against the painted lines in that
-session's video, and saves a check image to `debug/<video>_court.jpg`. In tests with the phone
-turned or tilted by up to 3 degrees, positions stayed within about 6 cm. If it can't verify the
-fit (lines hidden, much darker light, a very different angle), that session gets no locations
-rather than wrong ones, and the log says why. A genuinely different spot - say the other side of
-the court - needs its own calibration; `COURT=<name>` forces one. Same lens (1x), no zoom.
+**re-aligned automatically**: ShotLab works out where the camera is now - its position, aim and
+zoom - from the court lines in that session's video and the rim (the hoop is 3.05 m above the
+basket's floor point, so it has to land on the detected rim). In tests with the tripod moved up to
+about 2 m and re-aimed, shot positions stayed within about 5-10 cm (up to ~20 cm on the far side).
+Each session gets a check image, `debug/<video>_court.jpg`.
+
+It only accepts a fit it can verify: each line family (baseline, lane, free-throw circle, three-point
+line) has to sit on the paint, the white lines near the court have to be explained by it, and the
+hoop has to land on the rim. Otherwise that session gets **no locations rather than wrong ones**,
+and the log says why. A genuinely different spot (the other side of the court, another court) needs
+its own calibration. Keep the same lens (1x) and don't zoom. `COURT=<name>` forces a calibration
+even when it can't be checked.
+
+**Adding or fixing a calibration never needs re-processing.** Each shot keeps where your feet were in
+the picture; `tracker court ... --points` re-places every session's shots with the new calibration
+straight away (a few seconds each), and you can run it yourself any time:
+
+```bash
+docker compose run --rm --no-deps tracker relocate                     # every session
+docker compose run --rm --no-deps tracker relocate shoot_around_2026-12-01_1217
+```
+
 After that, each processed session gets a chart in `charts/<video>.png`, `charts/all.png` is
 updated, the debug video marks your feet and zone, and Grafana gets **3PT %**, **2PT %**,
 **Make % by distance** and **By zone**. Those panels use your reviewed make/miss where a
@@ -241,8 +256,8 @@ docker compose run --rm --no-deps tracker chart --since 2026-12-01    # one peri
 docker compose run --rm --no-deps tracker chart shoot_around_2026-12-01_1217   # one session
 ```
 
-Sessions processed before the calibration existed have no locations; move them back to
-`incoming/` to add them (then run `tracker eval` again for their scores).
+Sessions processed before this version don't have feet positions saved, so `relocate` can't place
+them: move those back to `incoming/` once (then run `tracker eval` again for their scores).
 
 ## 7d. Speed
 

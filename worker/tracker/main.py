@@ -8,6 +8,7 @@
   python -m tracker.main court VIDEO [--points ...]   # court calibration for shot charts
   python -m tracker.main chart [--all | SESSION ...]  # shot chart PNGs in charts/
   python -m tracker.main engines [--video VIDEO]      # TensorRT engines for both models
+  python -m tracker.main relocate [SESSION ...]       # map shots onto the court again (no re-processing)
 """
 from __future__ import annotations
 
@@ -88,8 +89,12 @@ def process_file(
     if save:
         from .db import save_session
 
+        from .court import session_rim
+
+        r = session_rim(frames)
         sid = save_session(cfg.database_url, info, path.name, media.recorded_at(path), rows,
-                           court=cal.name if cal else None, court_type=cal.court if cal else None)
+                           court=cal.name if cal else None, court_type=cal.court if cal else None,
+                           rim=(r.x1, r.y1, r.x2, r.y2) if r else None)
         log.info("saved session %d", sid)
         if any(r["court_x_m"] is not None for r in rows):
             from .courtcli import render_from_db
@@ -180,11 +185,14 @@ def main(argv: list[str] | None = None) -> None:
     co.add_argument("--court", default="nba", choices=["nba", "ncaa", "hs", "fiba"])
     co.add_argument("--rim", help="rim box x1,y1,x2,y2 (default: detect it)")
     co.add_argument("--no-snap", action="store_true", help="use the clicked points exactly")
+    co.add_argument("--no-relocate", action="store_true", help="don't re-map existing sessions' shots")
     ch = sub.add_parser("chart", help="shot chart PNG(s) in charts/ from the database")
     ch.add_argument("sessions", nargs="*", help="video names (default: all sessions)")
     ch.add_argument("--all", action="store_true")
     ch.add_argument("--since", help="only sessions recorded on/after this date, e.g. 2026-12-01")
     ch.add_argument("--out", help="output PNG path")
+    rl = sub.add_parser("relocate", help="map saved shots onto the court again (after adding/fixing a calibration)")
+    rl.add_argument("sessions", nargs="*", help="video names (default: every session)")
     en = sub.add_parser("engines", help="build TensorRT engines for OBJECT_MODEL and POSE_MODEL")
     en.add_argument("--video", help="a video to take the frame size from (default: newest in processed/)")
     en.add_argument("--size", help="frame size instead of a video, e.g. 1920x1080")
@@ -204,12 +212,13 @@ def main(argv: list[str] | None = None) -> None:
     ev.add_argument("sessions", nargs="*", help="only these videos (name or name without extension)")
     args = ap.parse_args(argv)
 
-    if args.cmd in ("court", "chart", "engines"):
-        from . import courtcli
+    if args.cmd in ("court", "chart", "engines", "relocate"):
+        from . import courtcli, relocate
 
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-        {"court": courtcli.cmd_court, "chart": courtcli.cmd_chart, "engines": courtcli.cmd_engines}[args.cmd](
-            args, Config())
+        logging.basicConfig(level=logging.WARNING if args.cmd == "relocate" else logging.INFO,
+                            format="%(asctime)s %(levelname)s %(message)s")
+        {"court": courtcli.cmd_court, "chart": courtcli.cmd_chart, "engines": courtcli.cmd_engines,
+         "relocate": relocate.cmd_relocate}[args.cmd](args, Config())
         return
 
     if args.cmd == "eval":

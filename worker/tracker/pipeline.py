@@ -36,6 +36,8 @@ def shot_row(s: Shot, fps: float) -> dict:
         "shot_distance_m": s.shot_distance_m,
         "zone": s.zone,
         "is_three": s.is_three,
+        "feet_x_px": round(s.feet_px[0], 1) if s.feet_px else None,
+        "feet_y_px": round(s.feet_px[1], 1) if s.feet_px else None,
         "shooting_hand": None,
         "release_elbow_angle": None,
         "set_point_elbow_angle": None,

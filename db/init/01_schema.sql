@@ -10,6 +10,9 @@ CREATE TABLE sessions (
     duration_s   REAL,
     court        TEXT,     -- court calibration used (courts/<name>.json), if any
     court_type   TEXT,     -- nba / ncaa / hs / fiba
+    frame_w      INTEGER,
+    frame_h      INTEGER,
+    rim          REAL[],   -- median rim box x1, y1, x2, y2 (for re-aligning the court later)
     notes        TEXT
 );
 
@@ -35,6 +38,8 @@ CREATE TABLE shots (
     shot_distance_m       REAL,
     zone                  TEXT,      -- paint, left wing 2, top 3, right corner 3, ...
     is_three              BOOLEAN,
+    feet_x_px             REAL,      -- shooter's feet in the picture (tracker relocate maps them again)
+    feet_y_px             REAL,
 
     -- form (pose)
     shooting_hand         TEXT,

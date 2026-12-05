@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · ShotLab</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  {# pages with a time range keep it when you switch between them #}
+  {% set range_query = "?" ~ rng.query if rng is defined and rng.key != DEFAULT_RANGE else "" %}
+  <header>
+    <a class="brand" href="/">ShotLab</a>
+    <nav>
+      {% for key, href, label in NAV %}
+        <a href="{{ href }}{{ range_query if key in RANGED else '' }}" class="{{ 'on' if key == active }}">{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+
+  <main>{% block content %}{% endblock %}</main>
+
+  <div class="toast" id="toast"></div>
+  <div class="tip" id="tip"></div>
+  <script src="/static/app.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

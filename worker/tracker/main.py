@@ -105,6 +105,9 @@ def process_file(
                 log.info("shot charts -> %s", cfg.charts)
             except Exception as e:  # noqa: BLE001 - a chart is never worth failing a session for
                 log.warning("shot chart failed: %s", e)
+        from .insights import refresh_quietly
+
+        refresh_quietly(cfg.database_url)
     return rows
 
 
@@ -210,7 +213,15 @@ def main(argv: list[str] | None = None) -> None:
     ev.add_argument("--rescue", type=_float_or_off, default=argparse.SUPPRESS, help="make_prob, or 'off'")
     ev.add_argument("--rescue-offset", type=float)
     ev.add_argument("sessions", nargs="*", help="only these videos (name or name without extension)")
+    sub.add_parser("insights", help="form on makes vs misses, with significance (also runs automatically)")
     args = ap.parse_args(argv)
+
+    if args.cmd == "insights":
+        from .insights import cmd_insights
+
+        logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+        cmd_insights(args, Config())
+        return
 
     if args.cmd in ("court", "chart", "engines", "relocate"):
         from . import courtcli, relocate

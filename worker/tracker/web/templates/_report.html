@@ -1,0 +1,89 @@
+{# Session report. Rendered in the page and re-sent after each review change. #}
+{% import "_macros.html" as m %}
+{% import "_charts.html" as ch %}
+{% set sm = rep.summary %}
+
+<div class="tiles">
+  {% set vs = sm.pct - rep.usual_pct if sm.pct is not none and rep.usual_pct is not none else none %}
+  {% if vs is not none %}
+    {{ m.tile("Makes", sm.makes | frac(sm.attempts), (sm.pct | pct) ~ "  " ~ m.trend(vs) ~ " vs usual") }}
+  {% else %}
+    {{ m.tile("Makes", sm.makes | frac(sm.attempts), sm.pct | pct) }}
+  {% endif %}
+  {% if sm.located %}
+    {{ m.tile("2-pointers", ratio(*sm.twos) | pct, sm.twos[0] | frac(sm.twos[1])) }}
+    {{ m.tile("3-pointers", ratio(*sm.threes) | pct, sm.threes[0] | frac(sm.threes[1])) }}
+  {% else %}
+    {{ m.tile("2-pointers", "–", "no court calibration") }}
+    {{ m.tile("3-pointers", "–") }}
+  {% endif %}
+  {{ m.tile("Best streak", rep.streaks.makes ~ " in a row", "longest miss run " ~ rep.streaks.misses) }}
+</div>
+
+<h2>Where you shot from</h2>
+<div class="{{ 'grid2' if chart }}">
+  {% if chart %}
+    <div class="panel chart-img"><a href="{{ chart }}"><img src="{{ chart }}" alt="shot chart"></a></div>
+  {% endif %}
+  {% if rep.zones %}
+    <div class="panel scroll">
+      <table>
+        <tr><th>Zone</th><th>Made</th><th>%</th><th>Usual</th><th>±</th></tr>
+        {% for z in rep.zones %}
+          <tr>
+            <td>{{ z.zone }}</td>
+            <td>{{ z.makes | frac(z.attempts) }}</td>
+            <td>{{ z.pct | pct }}</td>
+            <td class="muted">{{ z.usual_pct | pct }}<span class="hide-sm"> ({{ z.usual_attempts }})</span></td>
+            <td>{{ m.trend(z.diff, "") }}</td>
+          </tr>
+        {% endfor %}
+      </table>
+    </div>
+  {% else %}
+    <div class="panel muted">No shot locations for this session (needs a court calibration).</div>
+  {% endif %}
+</div>
+
+{% if rep.thirds %}
+  <h2>Through the session</h2>
+  <p class="sub">Does anything drift as you tire?</p>
+  <div class="panel">{{ ch.chart(shot_chart) }}</div>
+  <div class="panel scroll spaced">
+    <table>
+      <tr><th></th><th>Made</th>{% for metric in drift %}<th>{{ metric.label }}</th>{% endfor %}</tr>
+      {% for third in rep.thirds %}
+        <tr>
+          <td>{{ third.label }}</td>
+          <td>{{ third.makes | frac(third.attempts) }} &nbsp;{{ third.pct | pct }}</td>
+          {% for metric in drift %}
+            <td>{{ third.means[metric.column] | num(metric.digits, metric.unit | trim) }}</td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+    </table>
+  </div>
+{% endif %}
+
+{% if rep.vs_usual %}
+  <h2>Compared with your usual</h2>
+  <p class="sub">
+    Your average session ± how much it normally varies. Flagged when this session is well outside that.
+    Camera position shifts the measured angles a little, so small gaps mean nothing.
+  </p>
+  <div class="panel scroll">
+    <table>
+      <tr><th>Metric</th><th>This session</th><th>Usual</th><th class="hide-sm">Sessions</th></tr>
+      {% for v in rep.vs_usual %}
+        <tr class="{{ 'flag' if v.unusual }}">
+          <td>{{ v.label }}{% if v.unusual %} {{ m.badge("warn", "unusual") }}{% endif %}</td>
+          <td>{{ v.value | num(v.digits, v.unit) }}</td>
+          <td class="muted wrap">
+            {{ v.usual | num(v.digits, v.unit) }}{% if v.usual_sd is not none %} ± {{ v.usual_sd | num(v.digits) }}{% endif %}
+          </td>
+          <td class="hide-sm muted">{{ v.sessions }}</td>
+        </tr>
+      {% endfor %}
+    </table>
+  </div>
+{% endif %}

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ stem }}{% endblock %}
+
+{% block content %}
+<a href="/sessions" class="sub">‹ Sessions</a>
+<h1>{{ stem }}</h1>
+<div class="sub">
+  {{ s.recorded_at | when }} · {{ s.duration_s | clock }} of video · {{ shots | length }} shots detected
+</div>
+
+<div id="report">{% include "_report.html" %}</div>
+
+<h2 id="review-heading">Review shots</h2>
+{% if state.source == "truth file" %}
+  <div class="note">
+    Labels loaded from your truth file. Changing anything here rewrites it (the original is kept as
+    <code>_truth.txt.bak</code>).
+    {% if state.untimed_missing %}
+      It lists <b>{{ state.untimed_missing }}</b> shot(s) the tracker missed without a time, which can't be
+      kept: add them below with their time.
+    {% endif %}
+  </div>
+{% endif %}
+
+<div id="review" data-api="{{ api }}">
+  <div class="reviewbar">
+    <span id="prog">{{ done }}/{{ total }} reviewed</span>
+    <div class="bar"><div id="progbar" style="width: {{ '%.0f' % (100 * done / total if total else 100) }}%"></div></div>
+    <button class="act" id="accept">Accept the rest</button>
+    <div class="chips" id="filters">
+      {% for key, label in review_filters %}
+        <span class="chip{{ ' on' if key == 'all' }}" data-f="{{ key }}">{{ label }}</span>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div id="score">{% include "_score.html" %}</div>
+
+  <div class="shots" id="shots">
+    {% for shot in shots %}
+      {% set r = shot.row %}
+      <div class="shot{{ ' changed' if shot.changed }}" id="shot-{{ r.shot_number }}"
+           data-n="{{ r.shot_number }}" data-called="{{ shot.called }}" data-label="{{ shot.label or '' }}">
+        {% if shot.clip %}
+          <video controls playsinline preload="metadata" src="{{ shot.clip }}#t=0.5"></video>
+        {% else %}
+          <div class="noclip">no clip</div>
+        {% endif %}
+        <div class="meta">
+          <b>#{{ r.shot_number }} <span class="muted">{{ r.video_offset_s | clock }}</span></b>
+          <span>tracker: {{ m.badge(shot.called) }}</span>
+        </div>
+        <div class="info">{{ shot.info }}</div>
+        <div class="btns">
+          {% for key, label in buttons %}
+            <button data-l="{{ key }}" class="{{ 'on' if shot.label == key }}">{{ label }}</button>
+          {% endfor %}
+        </div>
+      </div>
+    {% else %}
+      <p class="muted">No shots detected.</p>
+    {% endfor %}
+  </div>
+
+  <h2>Shots the tracker missed</h2>
+  <div class="panel">
+    <form class="add" id="addform">
+      <input name="time" placeholder="time, e.g. 3:41" size="10" required inputmode="decimal">
+      <select name="made"><option value="1">make</option><option value="0">miss</option></select>
+      <button class="act" type="submit">Add</button>
+      <span class="sub">Time in the original video.</span>
+    </form>
+    <table class="added"><tbody id="added">{% include "_added.html" %}</tbody></table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="/static/review.js"></script>{% endblock %}

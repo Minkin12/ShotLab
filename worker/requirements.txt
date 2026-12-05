@@ -3,3 +3,4 @@ psycopg[binary]>=3.2
 numpy
 opencv-python-headless
 scipy
+tzdata

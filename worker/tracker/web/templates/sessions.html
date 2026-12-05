@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Sessions{% endblock %}
+
+{% block content %}
+<h1>Sessions</h1>
+<p class="sub">{{ sessions | length }} session(s). Open one for its report and to review its shots.</p>
+{% if all_chart %}<p><a href="{{ all_chart }}">All-sessions shot chart</a></p>{% endif %}
+
+<div class="panel scroll sessions">
+  <table>
+    <tr><th>Session</th><th>Made</th><th>%</th><th class="hide-sm">Length</th><th>Review</th></tr>
+    {% for s in sessions %}
+      <tr>
+        <td>
+          <a href="/sessions/{{ s.id }}">{{ s.video_file | stem }}</a>
+          <div class="sub">{{ s.recorded_at | when }}</div>
+        </td>
+        <td>{{ s.makes | frac(s.attempts) }}</td>
+        <td>{{ ratio(s.makes, s.attempts) | pct }}</td>
+        <td class="hide-sm">{{ s.duration_s | clock }}</td>
+        <td>
+          {% if s.actual is not none %}
+            {{ m.badge("ok", "reviewed") }} <span class="muted hide-sm">tracker {{ ratio(s.correct, s.paired) | pct }}</span>
+          {% elif s.id in in_progress %}
+            {{ m.badge("warn", "in progress") }}
+          {% else %}
+            {{ m.badge("none", "to review") }}
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No sessions yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

@@ -39,30 +39,32 @@ services:
               count: 1
               capabilities: [gpu]
 
-  grafana:
-    container_name: shotlab-grafana
-    image: grafana/grafana-oss:11.4.0
+  web:  # dashboard + review app: http://<host>:8090. Small image, no GPU or AI libraries.
+    container_name: shotlab-web
+    build:
+      context: ./worker
+      dockerfile: Dockerfile.web
     restart: unless-stopped
-    depends_on: [db]
     networks:
-      - default      # ShotLab's own network, to reach db
+      - default              # ShotLab's own network, to reach db
       - homelab_network      # shared with Caddy and Homepage
-    ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
     environment:
-      SHOTLAB_POSTGRES_USER: ${SHOTLAB_POSTGRES_USER:-shots}
-      SHOTLAB_POSTGRES_PASSWORD: ${SHOTLAB_POSTGRES_PASSWORD}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/shot-tracker.json
+      DATABASE_URL: postgresql://${SHOTLAB_POSTGRES_USER:-shots}:${SHOTLAB_POSTGRES_PASSWORD}@db:5432/shots
+      VIDEO_ROOT: /videos
+    ports:
+      - "${WEB_PORT:-8090}:8000"
     volumes:
-      - grafana:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ${VIDEO_DIR:?set VIDEO_DIR in .env}:/videos   # reads clips/charts, writes debug/ truth files
+      - ./models:/models:ro                           # only to check which sessions the classifier was trained on
+      - ${VIDEO_DIR}/datasets:/models/datasets:ro
 
 volumes:
   pgdata:
-  grafana:
 
 networks:
   homelab_network:
-    external: true     
+    external: true

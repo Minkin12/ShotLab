@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% import "_charts.html" as ch %}
+{% block title %}Overview{% endblock %}
+
+{% block content %}
+<h1>Overview</h1>
+{{ m.range_bar(rng, "/") }}
+
+<div class="tiles">
+  {{ m.tile("Sessions", t.sessions) }}
+  {{ m.tile("Makes", t.makes | frac(t.attempts), ratio(t.makes, t.attempts) | pct) }}
+  {{ m.tile("3-pointers", ratio(t.three_makes, t.threes) | pct, t.three_makes | frac(t.threes)) }}
+  {{ m.tile("2-pointers", ratio(t.two_makes, t.twos) | pct, t.two_makes | frac(t.twos)) }}
+  {{ m.tile("Launch angle", t.launch | num(1, "°"), "average") }}
+  {{ m.tile("Release elbow", t.elbow | num(1, "°"), "average · 180° = straight") }}
+</div>
+
+<h2>Make % by session</h2>
+<div class="panel">{{ ch.chart(make_pct) }}</div>
+
+<h2>Where you shoot from</h2>
+<div class="grid2">
+  {% if t.located %}
+    {% set img = "/chart.png?" ~ rng.query %}
+    <div class="panel chart-img"><a href="{{ img }}"><img src="{{ img }}" alt="shot chart"></a></div>
+  {% endif %}
+  <div class="panel scroll">
+    {% if zones %}
+      <table>
+        <tr><th>Zone</th><th>Made</th><th>%</th><th class="hide-sm">Avg distance</th></tr>
+        {% for z in zones %}
+          <tr>
+            <td>{{ z.zone }}</td>
+            <td>{{ z.makes | frac(z.attempts) }}</td>
+            <td>{{ ratio(z.makes, z.attempts) | pct }}</td>
+            <td class="hide-sm muted">{{ z.dist | feet }}</td>
+          </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <div class="empty">No located shots in this range.</div>
+    {% endif %}
+  </div>
+</div>
+
+<h2>Make % by zone, session by session</h2>
+<div class="panel">
+  <p class="sub">A zone needs 3+ shots in a session to be plotted.</p>
+  {{ ch.chart(zone_trend) }}
+</div>
+
+<div class="grid2 spaced">
+  <div class="panel">
+    <h3>Make % by distance</h3>
+    <p class="sub">Buckets with fewer than 3 shots are hidden.</p>
+    {{ ch.chart(by_distance) }}
+  </div>
+  <div class="panel">
+    <h3>Consistency by session</h3>
+    <p class="sub">Spread (standard deviation) within each session: lower = more repeatable.</p>
+    {{ ch.chart(consistency) }}
+  </div>
+</div>
+
+<h2>Recent sessions</h2>
+<div class="panel scroll">
+  <table>
+    <tr><th>Session</th><th>Date</th><th>Made</th><th>%</th></tr>
+    {% for s in recent %}
+      <tr>
+        <td><a href="/sessions/{{ s.session_id }}">{{ s.video_file | stem }}</a></td>
+        <td class="muted">{{ s.recorded_at | day }}</td>
+        <td>{{ s.makes | frac(s.attempts) }}</td>
+        <td>{{ ratio(s.makes, s.attempts) | pct }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">No sessions in this range.</td></tr>
+    {% endfor %}
+  </table>
+  <p class="more"><a href="/sessions">All sessions ›</a></p>
+</div>
+{% endblock %}

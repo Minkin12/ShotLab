@@ -11,7 +11,7 @@ Results come from the database (what the watcher saved), so nothing is re-proces
 They are re-scored with the *current* settings (.env, or the --flags) the same way
 processing does it, so you can try a setting on every session at once before
 changing it. Each run saves the scores (table session_scores) and every shot's
-real result (shots.truth_made) for Grafana; the app's own make/miss is not changed.
+real result (shots.truth_made) for the web app; the app's own make/miss is not changed.
 
 Sessions the make/miss classifier was trained on are marked: its make_prob is
 optimistic there, so judge the classifier on the other sessions.
@@ -276,7 +276,8 @@ def refresh_crops(r: Result, cfg: Config, dataset: Path) -> str:
 
 
 def run(cfg: Config, st: Settings, *, details: bool = False, save: bool = True, export: bool = False,
-        dataset: Path = DEFAULT_DATASET, only: list[str] | None = None, use_db: bool = True) -> str:
+        dataset: Path = DEFAULT_DATASET, only: list[str] | None = None, use_db: bool = True,
+        insights: bool = True) -> str:
     sessions = load_sessions(cfg, use_db)
     if only:
         sessions = [s for s in sessions if s.stem in only or s.video_file in only]
@@ -290,7 +291,11 @@ def run(cfg: Config, st: Settings, *, details: bool = False, save: bool = True, 
     if save and use_db and results:
         try:
             n = save_scores(cfg.database_url, results, st)
-            text += f"\nSaved scores for {n} session(s) to the database (Grafana: Accuracy panel)."
+            text += f"\nSaved scores for {n} session(s) to the database (web app: Accuracy page)."
+            if insights:
+                from .insights import refresh_quietly
+
+                refresh_quietly(cfg.database_url)  # reviewed results change makes vs misses
         except Exception as e:  # noqa: BLE001
             text += f"\nCould not save scores: {e}"
     if exported:

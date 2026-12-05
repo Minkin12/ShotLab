@@ -1,0 +1,9 @@
+{# Shots the tracker missed, added by hand. #}
+{% import "_macros.html" as m %}
+{% for a in added %}
+  <tr>
+    <td>{{ a.t | clock }}</td>
+    <td>{{ m.badge("make" if a.made else "miss") }}</td>
+    <td><button class="act del" data-t="{{ a.t }}">Remove</button></td>
+  </tr>
+{% endfor %}

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Shots{% endblock %}
+
+{% block content %}
+{% set zone_q = "&zone=" ~ zone if zone else "" %}
+<h1>Shots</h1>
+{{ m.range_bar(rng, "/shots", "&show=" ~ show ~ zone_q) }}
+
+<div class="rangebar">
+  <div class="chips">
+    {% for key, label in filters %}
+      <a class="chip{{ ' on' if show == key }}" href="/shots?show={{ key }}&{{ rng.query }}{{ zone_q }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <form method="get" action="/shots" class="add">
+    <input type="hidden" name="show" value="{{ show }}">
+    <input type="hidden" name="range" value="{{ rng.key }}">
+    {% if rng.start %}<input type="hidden" name="from" value="{{ rng.start }}">{% endif %}
+    {% if rng.end %}<input type="hidden" name="to" value="{{ rng.end }}">{% endif %}
+    <select name="zone" onchange="this.form.submit()">
+      <option value="">Every zone</option>
+      {% for z in zones %}<option value="{{ z }}"{{ ' selected' if z == zone }}>{{ z }}</option>{% endfor %}
+    </select>
+  </form>
+</div>
+
+{% if note %}<p class="sub">{{ note }}</p>{% endif %}
+<p class="sub">
+  {{ rows | length }}{{ '+' if rows | length >= limit }} shot(s), newest first. Click one to open it in its session.
+</p>
+
+<div class="panel scroll">
+  <table class="shot-table">
+    <tr>
+      <th>Shot</th><th>Result</th><th class="left">Zone</th><th class="hide-sm">Distance</th><th>Launch</th>
+      <th class="hide-sm">Elbow</th><th class="hide-sm">Knee</th><th class="hide-sm">Make prob</th>
+      <th class="hide-sm">Exit speed</th><th class="hide-sm">Clip</th>
+    </tr>
+    {% for r in rows %}
+      {% set link = "/sessions/" ~ r.session_id ~ "#shot-" ~ r.shot_number %}
+      {% set real = "make" if r.real else "miss" %}
+      <tr>
+        <td>
+          <a href="{{ link }}">{{ r.recorded_at | day }} #{{ r.shot_number }}</a>
+          <div class="sub hide-sm">{{ r.video_file | stem }}</div>
+        </td>
+        <td>
+          {{ m.badge(real) }}
+          {% if r.truth_made is not none and r.truth_made != r.made %}
+            <span class="muted hide-sm">(tracker: {{ "make" if r.made else "miss" }})</span>
+          {% endif %}
+        </td>
+        <td class="left">{{ r.zone or "–" }}</td>
+        <td class="hide-sm">{{ r.shot_distance_m | feet }}</td>
+        <td>{{ r.launch_angle_deg | num(0, "°") }}</td>
+        <td class="hide-sm">{{ r.release_elbow_angle | num(0, "°") }}</td>
+        <td class="hide-sm">{{ r.min_knee_angle | num(0, "°") }}</td>
+        <td class="hide-sm">{{ r.make_prob | num(2) }}</td>
+        <td class="hide-sm">{{ r.exit_speed_mps | num(1, "m/s") }}</td>
+        <td class="hide-sm">{% if r.clip_path %}<a href="{{ link }}">watch</a>{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="10" class="muted">No shots match.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

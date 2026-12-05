@@ -1,0 +1,13 @@
+{# How the tracker did on this session, once every shot is labelled. #}
+{% if s.reviewed and s.actual is not none and done == total %}
+  <div class="score">
+    <b>Tracker accuracy: {{ s.correct }}/{{ s.paired }} make/miss calls right ({{ ratio(s.correct, s.paired) | pct(1) }})</b><br>
+    {{ s.false_makes }} false make(s), {{ s.false_misses }} false miss(es), {{ s.missed }} shot(s) it didn't see,
+    {{ s.extra }} detection(s) that weren't shots.
+  </div>
+{% elif done < total %}
+  <div class="score">
+    Label every shot to score the tracker on this session ({{ total - done }} to go).
+    <b>Accept the rest</b> marks the remaining ones as the tracker called them.
+  </div>
+{% endif %}

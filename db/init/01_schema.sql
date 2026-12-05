@@ -106,3 +106,26 @@ SELECT CASE WHEN made THEN 'Makes' ELSE 'Misses' END AS result,
 FROM shots
 WHERE form_confidence IS NULL OR form_confidence >= 0.5
 GROUP BY made;
+
+-- Form on makes vs misses with significance: written by `tracker insights`
+-- (and after every processed session and review). See worker/tracker/insights.py.
+CREATE TABLE IF NOT EXISTS form_insights (
+    metric            TEXT PRIMARY KEY,
+    label             TEXT NOT NULL,
+    unit              TEXT,
+    n_makes           INTEGER,
+    n_misses          INTEGER,
+    make_mean         REAL,
+    miss_mean         REAL,
+    diff              REAL,      -- makes minus misses, same session and distance
+    effect_size       REAL,      -- Cohen's d
+    p_value           REAL,
+    p_holm            REAL,      -- corrected for testing every metric
+    sessions_agree    INTEGER,
+    sessions_compared INTEGER,
+    verdict           TEXT,      -- consistent | unsteady | maybe | none | too_few
+    verdict_text      TEXT,
+    summary           TEXT,
+    sort_order        INTEGER,
+    computed_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);

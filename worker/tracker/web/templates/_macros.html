@@ -1,0 +1,33 @@
+{# Small pieces shared by several pages. #}
+
+{% macro tile(key, value, note="") %}
+  <div class="tile">
+    <div class="k">{{ key }}</div>
+    <div class="v">{{ value }}</div>
+    <div class="n">{{ note }}</div>
+  </div>
+{% endmacro %}
+
+{# Up/down difference, coloured: "+6 pts" #}
+{% macro trend(diff, unit=" pts") %}
+  {% if diff is not none %}
+    <span class="{{ 'up' if diff > 0 else 'down' if diff < 0 }}">{{ diff | signed }}{{ unit }}</span>
+  {% endif %}
+{% endmacro %}
+
+{% macro badge(kind, text=None) %}<span class="badge b-{{ kind }}">{{ text or kind }}</span>{% endmacro %}
+
+{# Time range picker: presets, plus your own from/to dates. `extra` keeps other filters. #}
+{% macro range_bar(rng, path, extra="") %}
+  <form class="rangebar" method="get" action="{{ path }}">
+    <div class="chips">
+      {% for key, preset in RANGES.items() %}
+        <a class="chip{{ ' on' if rng.key == key }}" href="{{ path }}?range={{ key }}{{ extra }}">{{ preset[0] }}</a>
+      {% endfor %}
+    </div>
+    <input type="hidden" name="range" value="custom">
+    <input type="date" name="from" value="{{ rng.start }}" aria-label="from">
+    <input type="date" name="to" value="{{ rng.end }}" aria-label="to">
+    <button class="act" type="submit">Apply</button>
+  </form>
+{% endmacro %}

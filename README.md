@@ -8,10 +8,11 @@ into a folder, and ShotLab works out:
 - your form from body pose: elbow extension, set point, knee dip, rhythm, release height, lean, jump
 - where you shot from: distance, zone, 2 or 3 (with a one-time court calibration)
 
-Results go to Postgres and a Grafana dashboard. Everything runs on your own hardware.
+Results go to Postgres and a web app (dashboard, session reports, clips, make/miss review) that
+works on a phone. Everything runs on your own hardware.
 
 ```
-phone ──upload──► VIDEO_DIR/incoming/ ──► tracker (GPU) ──► Postgres ──► Grafana
+phone ──upload──► VIDEO_DIR/incoming/ ──► tracker (GPU) ──► Postgres ──► web app
                                               └──► processed/, clips/, charts/, debug/
 ```
 
@@ -23,7 +24,7 @@ phone ──upload──► VIDEO_DIR/incoming/ ──► tracker (GPU) ──�
 
 ## Quick start
 
-1. **Configure:** `cp .env.example .env`, then set at least `POSTGRES_PASSWORD` and `VIDEO_DIR`.
+1. **Configure:** `cp .env.example .env`, then set at least `SHOTLAB_POSTGRES_PASSWORD` and `VIDEO_DIR`.
 2. **Add a ball + rim model** as `models/ball_rim.pt`. Train one on a basketball dataset from
    [Roboflow Universe](https://universe.roboflow.com) (one with ball and rim/hoop classes, exported in YOLO format):
    ```bash
@@ -37,7 +38,7 @@ phone ──upload──► VIDEO_DIR/incoming/ ──► tracker (GPU) ──�
 4. **Process a session:** copy a video into `VIDEO_DIR/incoming/`. When it's done, it moves to
    `processed/` (or to `failed/` with a `.log`). Moving a video back into `incoming/` re-processes it
    and replaces its data.
-5. **Look at the results:** Grafana at `http://<host>:3000` (user `admin`, password `GRAFANA_ADMIN_PASSWORD`).
+5. **Look at the results:** the web app at `http://<host>:8090`.
 
 To check a video before trusting the numbers, make an annotated copy (`debug/<video>_debug.mp4`
 shows the ball, rim, skeleton, fitted arc and each result):
@@ -65,6 +66,7 @@ All run as `docker compose run --rm --no-deps tracker <command>`.
 | `relocate [SESSION ...]` | place saved shots on the court again, with no re-processing |
 | `chart [--all \| SESSION ...] [--since DATE]` | shot chart PNGs in `charts/` |
 | `engines` | build TensorRT engines (see Speed) |
+| `insights` | form on makes vs misses, with significance (also runs automatically) |
 | `crops`, `score` | lower-level tools for the classifier and single-file scoring |
 
 ## Key settings
@@ -83,18 +85,48 @@ Everything is in `.env`; `.env.example` lists them all with comments.
 | `ANKLE_HEIGHT` | 0.12 | m, for shot locations; see Shot charts |
 | `COURT` | match by rim | force one court calibration |
 
+## Web app
+
+`http://<host>:8090`, on a desktop or a phone:
+
+| Page | What's there |
+|---|---|
+| **Overview** | make % by session, 2s and 3s, a shot chart, zones, make % by zone over time, by distance, consistency |
+| **Sessions** | each session's report (vs your usual, streaks, zones, how it went by thirds, shot-by-shot form) and every shot's clip with **Make / Miss / Not a shot** buttons |
+| **Shots** | every shot, filterable: makes, misses, suspect makes, shots your review changed, by zone |
+| **Form** | which parts of your form differ on makes vs misses, and whether it's more than chance |
+| **Accuracy** | how the tracker did on each session you reviewed |
+
+Overview, Shots, Form and Accuracy have a time range (last 30 or 90 days, last year, all time, or
+your own dates).
+
+**Reviewing a session:** tap the wrong calls, then **Accept the rest** to mark the others as the
+tracker called them. Add shots the tracker missed by time at the bottom. Once every shot is
+labelled, the app writes `debug/<video>_truth.txt` and scores the session, the same as `tracker eval`.
+
+**Form insights:** makes are compared only with misses from the same session at a similar distance,
+because camera moves shift the measured angles and close shots go in more and are shot differently.
+A plain makes-vs-misses comparison is fooled by both. p-values come from a permutation test within
+those groups and are corrected for testing many metrics at once. A **Real difference** must also
+point the same way in most sessions. It's a correlation, not proof of cause, but it's the thing to
+look at.
+
+It runs as its own small container (`worker/Dockerfile.web`: no GPU, no AI libraries), so it
+starts in seconds and stays up while the tracker is busy. There's no login: keep it on your LAN or
+Tailscale, and don't port-forward it.
+
 ## Accuracy: review sessions, train the classifier
 
-**Review:** after a session, write what really happened to `VIDEO_DIR/debug/<video name>_truth.txt`:
-one `make` or `miss` per shot in order, or `1:13.5 make` lines with timestamps. Then run:
+**Review:** label a session's shots in the web app, or write what really happened to
+`VIDEO_DIR/debug/<video name>_truth.txt` yourself: one `make` or `miss` per shot in order, or
+`1:13.5 make` lines with timestamps. Then run:
 
 ```bash
 docker compose run --rm --no-deps tracker eval --details
 ```
 
 That scores every reviewed session from the saved results, with no re-processing, and fills the
-Grafana **Accuracy** panel. It also records each shot's real result, which the shot-chart panels
-use. Flags such as `--classifier-threshold 0.6` or `--max-exit-speed off` try a setting on every
+**Accuracy** page. It also records each shot's real result, which every chart and stat uses. Flags such as `--classifier-threshold 0.6` or `--max-exit-speed off` try a setting on every
 reviewed session before you put it in `.env`.
 
 **Make/miss classifier (recommended):** from the side, a ball rattling out or dropping just behind the
@@ -135,7 +167,7 @@ If shots taken from a known spot land consistently too far from the camera, rais
 If they land too close, lower it.
 
 Output: `charts/<video>.png` and `charts/all.png`, a feet and zone marker in the debug video, and
-the dashboard's 3PT %, 2PT %, make % by distance and by zone.
+the web app's 3PT %, 2PT %, zone and distance charts.
 
 ## Speed
 
@@ -152,7 +184,7 @@ the dashboard's 3PT %, 2PT %, make % by distance and by zone.
 ## What the numbers mean
 
 Measurements are 2D, from the camera's view, so compare your makes with your misses rather than
-with textbook values. The dashboard's "Form: makes vs misses" table does exactly that.
+with textbook values. The web app's Form page does exactly that.
 
 - **Ball:** `launch_angle_deg`, `entry_angle_deg`, `release_speed_mps` (scaled by fitting gravity
   to the arc), `apex_above_rim_m`, and `rim_offset` (0 = through the centre, 1 = rim edge).
@@ -166,10 +198,17 @@ with textbook values. The dashboard's "Form: makes vs misses" table does exactly
 ## Development
 
 ```bash
-cd worker && pip install -r requirements.txt pytest && PYTHONPATH=. pytest tests
+cd worker && pip install -r requirements.txt -r requirements-web.txt pytest httpx
+PYTHONPATH=. pytest tests
 ```
 
 The tests use synthetic shots, a simulated camera on a court, and generated videos, so they
-need no GPU or real footage.
+need no GPU or real footage. The web app's tests also need an empty scratch Postgres database:
+set `TEST_DATABASE_URL` (they're skipped otherwise).
+
+Code layout: `worker/tracker/` is the tracker (detection, shots, form, court, scoring) and
+`worker/tracker/web/` is the web app (FastAPI routes, Jinja templates in `templates/`, CSS and
+JavaScript in `static/`, database queries in `queries.py`). Run the app locally with
+`python -m tracker.web --port 8000`.
 
 Note: `ultralytics` is AGPL-3.0. Check the license of any dataset or model weights you use.

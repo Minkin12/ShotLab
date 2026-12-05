@@ -283,9 +283,10 @@ def format_report(rep: Report, title: str = "") -> str:
         for p in sorted(wrong, key=lambda p: p.row["shot_number"]):
             r = p.row
             exit_ = f"  exit {r['exit_speed_mps']:g} m/s" if r.get("exit_speed_mps") is not None else ""
+            prob = f"  make_prob {r['make_prob']:g}" if r.get("make_prob") is not None else ""
             out.append(
-                f"  #{r['shot_number']:<3} {r.get('video_offset_s', 0):>7.1f}s  app {'MAKE' if r['made'] else 'miss'}, "
-                f"actual {'make' if p.truth.made else 'miss'}   rim_offset {_num(r, 'rim_offset')}{exit_}"
+                f"  #{r['shot_number']:<3} {float(r.get('video_offset_s') or 0):>7.1f}s  app {'MAKE' if r['made'] else 'miss'}, "
+                f"actual {'make' if p.truth.made else 'miss'}   rim_offset {_num(r, 'rim_offset')}{exit_}{prob}"
             )
         for p in missed:
             when = f" at {p.truth.t:.1f}s" if p.truth.t is not None else ""

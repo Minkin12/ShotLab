@@ -1,0 +1,57 @@
+{# Draws a charts.Chart. Geometry is computed in charts.py; this only places it. #}
+
+{% macro legend(chart) %}
+  {% if chart.legend %}
+    <div class="legend">
+      {% for name, color in chart.legend %}<span><i style="background:{{ color }}"></i>{{ name }}</span>{% endfor %}
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro svg(chart) %}
+  {% if chart.empty %}
+    <div class="empty">{{ chart.empty }}</div>
+  {% else %}
+    {{ legend(chart) }}
+    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" class="chart" role="img">
+      {% for t in chart.y_ticks %}
+        <line class="grid" x1="{{ chart.left }}" x2="{{ chart.left + chart.plot_w }}" y1="{{ '%.1f' % t.y }}" y2="{{ '%.1f' % t.y }}"/>
+        <text class="axis" x="{{ chart.left - 6 }}" y="{{ '%.1f' % (t.y + 4) }}" text-anchor="end">{{ t.label }}</text>
+      {% endfor %}
+      {% for l in chart.x_labels %}
+        <text class="axis" x="{{ '%.1f' % l.x }}" y="{{ l.y }}" text-anchor="middle">{{ l.text }}</text>
+      {% endfor %}
+
+      {% for s in chart.series %}
+        {% if s.path %}<path class="line" d="{{ s.path }}" stroke="{{ s.color }}"/>{% endif %}
+        {% for x, y in s.points %}
+          <circle class="point" cx="{{ '%.1f' % x }}" cy="{{ '%.1f' % y }}" r="{{ chart.point_r }}" fill="{{ s.color }}"/>
+        {% endfor %}
+      {% endfor %}
+      {% for l in chart.end_labels %}
+        <text class="value" x="{{ l.x }}" y="{{ '%.1f' % l.y }}">{{ l.text }}</text>
+      {% endfor %}
+
+      {% for b in chart.bars %}
+        <path d="{{ b.path }}" fill="{{ chart.bar_color }}"/>
+        {% if b.value %}<text class="value" x="{{ '%.1f' % b.value.x }}" y="{{ '%.1f' % b.value.y }}" text-anchor="middle">{{ b.value.text }}</text>{% endif %}
+        {% if b.label %}<text class="axis" x="{{ '%.1f' % b.label.x }}" y="{{ b.label.y }}" text-anchor="middle">{{ b.label.text }}</text>{% endif %}
+        {% if b.note %}<text class="axis small" x="{{ '%.1f' % b.note.x }}" y="{{ b.note.y }}" text-anchor="middle">{{ b.note.text }}</text>{% endif %}
+      {% endfor %}
+
+      {% for h in chart.hovers %}
+        <rect class="hov" x="{{ '%.1f' % h.x }}" y="{{ chart.top }}" width="{{ '%.1f' % h.width }}" height="{{ chart.plot_h }}" data-tip="{{ h.tip }}"/>
+      {% endfor %}
+    </svg>
+  {% endif %}
+{% endmacro %}
+
+{# A charts.Responsive: wide drawing on desktop, narrow on phones. #}
+{% macro chart(r) %}
+  {% if r.wide %}
+    <div class="c-wide">{{ svg(r.wide) }}</div>
+    <div class="c-narrow">{{ svg(r.narrow) }}</div>
+  {% else %}
+    {{ svg(r.narrow) }}
+  {% endif %}
+{% endmacro %}

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Accuracy{% endblock %}
+
+{% block content %}
+<h1>Accuracy</h1>
+{{ m.range_bar(rng, "/accuracy") }}
+<p class="sub">
+  How the tracker did on every session you reviewed. <b>Not trained on</b> is the honest number: the make/miss
+  classifier always looks better on footage it learned from.
+</p>
+
+<div class="panel scroll">
+  <table>
+    <tr>
+      <th>Session</th><th>Shots found</th><th>Make/miss right</th><th>False makes</th><th>False misses</th>
+      <th class="hide-sm">Arc measured</th><th class="hide-sm">Classifier trained on it</th>
+    </tr>
+    {% for r in rows %}
+      <tr>
+        <td>
+          <a href="/sessions/{{ r.id }}#review">{{ r.video_file | stem }}</a>
+          <div class="sub">{{ r.recorded_at | day }}</div>
+        </td>
+        <td>{{ r.detected }}/{{ r.actual }}</td>
+        <td>{{ r.correct }}/{{ r.paired }} &nbsp;{{ ratio(r.correct, r.paired) | pct(1) }}</td>
+        <td>{{ r.false_makes }}</td>
+        <td>{{ r.false_misses }}</td>
+        <td class="hide-sm">{{ ratio(r.arc_measured, r.detected) | pct }}</td>
+        <td class="hide-sm">{{ "yes" if r.trained_on }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">No reviewed sessions in this range. Review one from its session page.</td></tr>
+    {% endfor %}
+    {% for t in totals %}
+      <tr class="total">
+        <td><b>{{ t.label }}</b></td>
+        <td>{{ t.detected }}/{{ t.actual }}</td>
+        <td><b>{{ t.correct }}/{{ t.paired }} &nbsp;{{ ratio(t.correct, t.paired) | pct(1) }}</b></td>
+        <td>{{ t.false_makes }}</td>
+        <td>{{ t.false_misses }}</td>
+        <td class="hide-sm"></td>
+        <td class="hide-sm"></td>
+      </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

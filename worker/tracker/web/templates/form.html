@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% import "_charts.html" as ch %}
+{% block title %}Form{% endblock %}
+
+{% block content %}
+{% set verdict_badge = {"consistent": "make", "unsteady": "warn", "maybe": "warn", "none": "none", "too_few": "none"} %}
+<h1>Form</h1>
+<p class="sub">
+  What's different about your form on makes vs misses, and whether it's more than chance. Covers every session;
+  updated after each processed session and review (last: {{ found[0].computed_at | when if found else "never" }}).
+</p>
+
+<div class="panel scroll">
+  <table class="insights">
+    <tr>
+      <th>Metric</th><th>Verdict</th><th>Finding</th><th>Makes/misses</th><th>Effect</th><th>p (adj.)</th>
+      <th>Sessions agree</th>
+    </tr>
+    {% for i in found %}
+      <tr>
+        <td>{{ i.label }}</td>
+        <td>{{ m.badge(verdict_badge.get(i.verdict, "none"), i.verdict_text) }}</td>
+        <td class="sum {{ '' if i.verdict in ('consistent', 'unsteady', 'maybe') else 'muted' }}">{{ i.summary }}</td>
+        <td>{{ i.n_makes }}/{{ i.n_misses }}</td>
+        <td>{{ (i.effect_size | abs) | num(2) if i.effect_size is not none else "–" }}</td>
+        <td>{{ i.p_holm | pvalue }}</td>
+        <td>{{ i.sessions_agree ~ "/" ~ i.sessions_compared if i.sessions_compared else "–" }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">Nothing yet - process a session first.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<h2>How to read this</h2>
+<div class="panel explain">
+  <p><b>Like for like.</b> Each make is only compared with misses from the same session at a similar distance
+  (under 10 ft, 10-18 ft, beyond). That removes camera moves between sessions, and the fact that close shots go
+  in more and are shot differently.</p>
+  <p><b>p (adj.)</b> is the chance of a difference this big if makes and misses really had the same form,
+  corrected for testing {{ n_metrics }} metrics at once. Under 0.05 counts as significant.
+  <b>Effect</b> is the difference in standard deviations: 0.2 small, 0.5 medium, 0.8 large.</p>
+  <p><b>Real difference</b> means significant <i>and</i> the same direction in most sessions, so one odd
+  session can't produce it. A real difference is a correlation, not proof of cause, but it's where to look.</p>
+  <p>Results use your reviewed make/miss where you've reviewed a session. Pose metrics only count shots where
+  the pose was seen clearly.</p>
+</div>
+
+<h2>Make % by angle</h2>
+{{ m.range_bar(rng, "/form") }}
+<p class="sub">
+  Buckets with fewer than 3 shots are hidden. These don't separate close and long shots, so use the table above
+  for what's real.
+</p>
+<div class="grid3">
+  {% for b in buckets %}
+    <div class="panel">
+      <h3>{{ b.title }}</h3>
+      <p class="sub">{{ b.sub }}</p>
+      {{ ch.chart(b.chart) }}
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

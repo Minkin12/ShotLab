@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import logging
 import math
 from dataclasses import dataclass
@@ -222,16 +223,18 @@ def feet_point(by_idx: dict[int, FrameData], shot: Shot, fps: float) -> tuple[in
 
 
 LOCATION_FIELDS = ("court_x_m", "court_y_m", "shot_distance_m", "zone", "is_three")
-ANKLE_HEIGHT = 0.08  # m: the pose model's ankle point is the ankle joint, not the sole of the shoe
+# m: the pose model's ankle point is the ankle joint (~8 cm) plus the shoe's sole (~3-4 cm), not the
+# floor. Set ANKLE_HEIGHT to fine-tune: if shots of a known spot land too far from the camera, raise it.
+ANKLE_HEIGHT = float(os.environ.get("ANKLE_HEIGHT", "") or 0.12)
 
 
 def feet_on_court(px: tuple[float, float], cal: Calibration) -> tuple[float, float]:
     """Court position of the shooter's feet from the ankle point in the picture.
 
-    The ankle is ~8 cm above the floor. Mapped straight through the floor calibration it lands too
+    The ankle is ~12 cm above the floor. Mapped straight through the floor calibration it lands too
     far from the camera - by ankle height / (camera height - ankle height) of the camera's distance,
     0.5-1 m for a phone at chest height across the court. So follow the camera's line of sight
-    through the ankle and stop 8 cm above the floor instead."""
+    through the ankle and stop ANKLE_HEIGHT above the floor instead."""
     pose = cal.camera()
     if pose is None:
         return cal.to_court(*px)

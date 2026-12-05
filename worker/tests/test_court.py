@@ -80,7 +80,7 @@ def test_shots_get_located(tmp_path):
     got = court.locate_session(shots, frames, 60.0, (1280, 720), tmp_path, forced="spot")
     s = shots[0]
     assert got.name == "spot" and s.feet_px == (380.0, 780.0)  # synthetic ankles
-    x, y = cal.to_court(380.0, 780.0)
+    x, y = court.feet_on_court((380.0, 780.0), cal)
     assert (s.court_x_m, s.court_y_m) == (round(x, 2), round(y, 2))
     assert s.shot_distance_m == pytest.approx(math.hypot(x, y), abs=0.01)
     assert (s.zone, s.is_three) == court.classify_location(x, y, NBA)
@@ -309,7 +309,7 @@ def test_unexplained_paint_separates_court_types():
 def test_place_and_feet_kept_without_calibration(tmp_path):
     cal = Camera(**HOME).calibration()
     cam = Camera(**HOME)
-    loc = court.place(cam.floor(5.5, 5.5), cal)
+    loc = court.place(cam.project((5.5, 5.5, court.ANKLE_HEIGHT)), cal)
     assert loc["zone"] == "right wing 3" and loc["is_three"] and loc["shot_distance_m"] == pytest.approx(7.78, abs=0.05)
     assert cam.floor(0, 15) is not None and court.place(cam.floor(0, 15), cal) is None  # past half court
     # no calibration at all: feet positions are still found and saved for relocating later
@@ -318,3 +318,16 @@ def test_place_and_feet_kept_without_calibration(tmp_path):
     assert court.locate_session(shots, frames, 60.0, (1280, 720), tmp_path / "none") is None
     row = shot_row(shots[0], 60.0)
     assert (row["feet_x_px"], row["feet_y_px"]) == (380.0, 780.0) and row["zone"] is None
+
+
+def test_ankle_height_is_taken_into_account():
+    """The ankle point is ~8 cm up: mapping it as if it were on the floor puts the shooter far too
+    far from the camera (that's what pushed shots ~1 m sideways on a real court)."""
+    cam = Camera(pos=(10.5, 2.5, 1.3), target=(0, 3, 0.4))  # low, beside the court, like a tripod
+    cal = cam.calibration()
+    for x, y in [(0.0, 1.3), (0.0, 2.9), (0.0, 4.9), (-1.0, 7.0)]:
+        ankle = cam.project((x, y, court.ANKLE_HEIGHT))
+        naive = cal.to_court(*ankle)
+        assert math.dist(naive, (x, y)) > 0.5  # the old way: well over half a metre off
+        assert court.feet_on_court(ankle, cal) == pytest.approx((x, y), abs=0.02)
+        assert court.place(ankle, cal)["court_x_m"] == pytest.approx(x, abs=0.02)

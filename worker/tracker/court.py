@@ -99,6 +99,12 @@ class Calibration:
     def spec(self) -> CourtSpec:
         return COURTS[self.court]
 
+    def camera(self) -> "CameraPose | None":
+        """The camera behind this calibration (cached), or None if it can't be modelled."""
+        if not hasattr(self, "_camera"):
+            self._camera = camera_from(self)
+        return self._camera
+
     def to_court(self, x: float, y: float) -> tuple[float, float]:
         p = self.H @ np.array([x, y, 1.0])
         return float(p[0] / p[2]), float(p[1] / p[2])
@@ -216,11 +222,31 @@ def feet_point(by_idx: dict[int, FrameData], shot: Shot, fps: float) -> tuple[in
 
 
 LOCATION_FIELDS = ("court_x_m", "court_y_m", "shot_distance_m", "zone", "is_three")
+ANKLE_HEIGHT = 0.08  # m: the pose model's ankle point is the ankle joint, not the sole of the shoe
+
+
+def feet_on_court(px: tuple[float, float], cal: Calibration) -> tuple[float, float]:
+    """Court position of the shooter's feet from the ankle point in the picture.
+
+    The ankle is ~8 cm above the floor. Mapped straight through the floor calibration it lands too
+    far from the camera - by ankle height / (camera height - ankle height) of the camera's distance,
+    0.5-1 m for a phone at chest height across the court. So follow the camera's line of sight
+    through the ankle and stop 8 cm above the floor instead."""
+    pose = cal.camera()
+    if pose is None:
+        return cal.to_court(*px)
+    ray = pose.R.T @ np.linalg.inv(pose.K) @ np.array([px[0], px[1], 1.0])
+    c = pose.centre
+    if ray[2] >= -1e-9 or c[2] <= ANKLE_HEIGHT:  # not looking down at that point: fall back
+        return cal.to_court(*px)
+    s = (ANKLE_HEIGHT - c[2]) / ray[2]
+    p = c + s * ray
+    return float(p[0]), float(p[1])
 
 
 def place(px: tuple[float, float], cal: Calibration) -> dict | None:
     """Court location fields for a feet point in the picture, or None if it's off the court."""
-    x, y = cal.to_court(*px)
+    x, y = feet_on_court(px, cal)
     if not (-9.0 <= x <= 9.0 and -cal.spec.baseline_to_basket - 0.5 <= y <= 13.0):
         return None
     zone, three = classify_location(x, y, cal.spec)

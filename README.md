@@ -1,5 +1,7 @@
 # ShotLab
 
+[![tests](https://github.com/Minkin12/ShotLab/actions/workflows/tests.yml/badge.svg)](https://github.com/Minkin12/ShotLab/actions/workflows/tests.yml)
+
 Self-hosted basketball shot tracking. Record a shooting session on your phone, drop the video
 into a folder, and ShotLab works out:
 
